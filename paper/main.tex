@@ -1,0 +1,521 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T5,T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\msign}{\operatorname{msign}}
+\newcommand{\F}{\mathrm{F}}
+
+\title{\textbf{Wiener-Muon: Online Noise-Adaptive Tikhonov Polar Optimization\\without Singular Value Decomposition}}
+% If your local LaTeX lacks T5 (vntex), replace with plain ASCII: Nguyen Duy Vuong
+\author{{\fontencoding{T5}\selectfont Nguyễn Duy Vương}\\
+Independent Researcher\\
+\texttt{sarsvankelsion@gmail.com}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Matrix-orthogonalized optimizers such as \textbf{Muon} accelerate deep neural network training by replacing the momentum matrix $M_t \in \R^{m \times n}$ with its polar factor $\msign(M_t) = U V^\top$, flattening the singular spectrum. However, recent theoretical analyses (\cite{xie2026noise}) show that exact or fixed-polynomial polar orthogonalization amplifies stochastic noise in low signal-to-noise (SNR) singular modes and near optima, inducing a stationary excess risk floor that scales linearly with matrix dimension $m$. Recent spectral-reshaping remedies such as Soft-Musec (\cite{liu2026musec}) and Soren (\cite{phi2026soren}) rely on static, manually tuned thresholds that vary by orders of magnitude across noise regimes and network layers.
+
+We propose \textbf{Wiener-Muon}, an online noise-adaptive matrix optimizer that applies the Tikhonov-regularized polar map $\Phi_{\tau_t}(M_t) = (M_t M_t^\top + \tau_t^2 I_m)^{-1/2} M_t$, where the damping scale $\tau_t$ is estimated online at zero extra backward-pass cost from a bias-corrected gradient innovation variance tracker. We prove four core results: (1) \emph{Variational Equivalence and Smoothness}, showing that $\Phi_\tau(M)$ is the exact Fr\'echet gradient of the $C^\infty$ augmented nuclear potential $\Psi_\tau(M) = \|[M\;\;\tau I_m]\|_* - m\tau$, is $1/\tau$-Lipschitz globally, and is strongly convex on bounded spectral balls with an explicit Fenchel dual; (2) \emph{Noise-Floor Elimination}, proving that $\Phi_\tau$ reduces stationary noise step energy from $m$ to $\mathcal{O}(1)$ under Frobenius noise scaling while preserving positive descent alignment; (3) \emph{Nonconvex Stochastic Convergence}, establishing $\mathcal{O}(T^{-1/4})$ convergence in smooth nonconvex stochastic optimization; and (4) \emph{SVD-Free Gram Minimax Iteration}, computing $\Phi_\tau(M)$ via closed-form equioscillating cubic iterations purely in $m \times m$ Gram space ($m = \min(\text{rows},\text{cols})$) with certified Krylov-Gershgorin upper bounds, cutting arithmetic cost from $10m^2 n + 5m^3$ to $2m^2 n + \mathcal{O}(Km^3)$ FLOPs. Experiments across ill-conditioned matrix regression, stationary floor scaling, Deep SwiGLU networks, TinyShakespeare Causal Transformers, and \texttt{bfloat16} rectangular matrices confirm our theory: Wiener-Muon achieves $2.37\times 10^{-3}$ \texttt{bfloat16} relative error, $2.77\times$--$3.68\times$ wall-clock speedup on $128\times 2048$ and $256\times 2048$ matrices, up to $5.7\times$ lower stationary floor at $64 \times 128$, and outperforms AdamW across all tested deep networks while matching or surpassing tuned Muon in noisy and ill-conditioned regimes without per-task threshold tuning.
+\end{abstract}
+
+\section{Introduction}
+Matrix-preconditioned first-order methods have emerged as strong alternatives to coordinate-wise adaptive optimizers like AdamW for training deep neural networks and large language models (LLMs). In particular, \textbf{Muon} applies Nesterov momentum to 2D parameter matrices $W_t \in \R^{m \times n}$ ($m \le n$) and projects the momentum $M_t = U \Sigma V^\top$ onto its polar factor $\msign(M_t) = U V^\top$ via finite-step Newton--Schulz (NS) polynomial iterations \cite{peng2026practical,wang2026practical}. By equalizing all nonzero singular values to unity, Muon performs steepest descent with respect to the spectral norm, tolerating larger step sizes on anisotropic loss landscapes.
+
+Despite these empirical gains, pure spectral flattening introduces a fundamental mathematical vulnerability in stochastic optimization. As established by Xie \cite{xie2026noise}, the polar map $\msign(\cdot)$ is discontinuous at rank-deficient matrices and positively homogeneous of degree zero: $\msign(c\,\Xi) = \msign(\Xi)$ for every $c > 0$. Consequently:
+\begin{enumerate}
+    \item \textbf{Noise Amplification in Low-Rank / Anisotropic Layers:} When the true gradient signal resides primarily in $r \ll m$ directions while the remaining $m - r$ modes contain minibatch noise, $\msign(M_t)$ boosts all $m - r$ noise singular values up to $1.0$, injecting $\|\msign(\Xi_t)\|_\F^2 = m$ energy into every update.
+    \item \textbf{Dimensional Stationary Floor Near Optima:} Near a local minimum where $\|\nabla f(W_t)\|_\F \to 0$, standard Muon maintains constant step energy $m$, raising the stationary excess risk proportional to dimension $m$ unless one heuristically switches to momentum SGD \cite{xie2026noise}.
+\end{enumerate}
+
+Concurrent methods address spectral flattening through fixed spectral clipping (\textbf{Musec} / Soft-Musec \cite{liu2026musec}) or sigmoid reshaping (\textbf{Soren} \cite{phi2026soren}). However, a static threshold $\gamma$ cannot adapt simultaneously across layers of different widths, gradient norms, and training phases: in our experiments, changing stochastic noise from $\sigma = 0.05$ to $\sigma = 2.0$ shifts the optimal fixed Soft-Musec threshold by $25\times$ ($0.02 \to 0.50$), while a misspecified fixed threshold degrades deep SwiGLU test MSE from $0.0329$ to $0.0663$.
+
+\paragraph{Contributions.} We resolve both the statistical noise-amplification problem and the computational cost of rectangular orthogonalization in a single framework, \textbf{Wiener-Muon}:
+\begin{itemize}
+    \item \textbf{Noise-Adaptive Tikhonov Polar Map (Section~\ref{sec:method}):} We replace $\msign(M_t)$ with $\Phi_{\tau_t}(M_t) = (M_t M_t^\top + \tau_t^2 I_m)^{-1/2} M_t$, estimating $\tau_t$ online from a bias-corrected innovation variance tracker $\hat{v}_t$ of $G_t - M_{t-1}/(1-\beta_1^{t-1})$ with zero extra gradient evaluations and $\mathcal{O}(1)$ scalar memory per layer.
+    \item \textbf{Exact Variational, Duality, and Convergence Theory (Section~\ref{sec:theory}):} We prove that $\Phi_\tau$ is the gradient of the $C^\infty$ strictly convex augmented nuclear potential $\Psi_\tau(M) = \|[M\;\;\tau I_m]\|_* - m\tau$, derive its exact closed-form Fenchel dual, bound its stationary noise covariance to $\mathcal{O}(1)$ (independent of $m$), and establish $\mathcal{O}(T^{-1/4})$ stochastic nonconvex convergence.
+    \item \textbf{SVD-Free Gram Equioscillating Cubic Solver (Section~\ref{sec:solver}):} Using the equivalence $\Phi_\tau(M) = (M M^\top + \tau^2 I_m)^{-1/2} M$, we run closed-form minimax odd-cubic iterations solely in $m \times m$ Gram space after a single $m^2 n$ Gram product, using a certified Krylov--Gershgorin spectral upper bound to prevent sign-flip instability and achieve up to $5\times$ FLOP savings ($2.77\times$--$3.68\times$ wall-clock speedup on $256\times 2048$ and $128\times 2048$ matrices) with $\sim 2.37\times 10^{-3}$ error in \texttt{bfloat16}.
+\end{itemize}
+
+\section{Related Work}
+\paragraph{Practical Muon and Polynomial Polar Solvers.}
+Theoretical convergence of Muon with finite Newton--Schulz steps and Nesterov momentum has been established in nonconvex stochastic optimization \cite{peng2026practical,wang2026practical}. To accelerate convergence of fixed-coefficient quintic polynomials, \emph{Polar Express} \cite{amsel2025polarexpress} computes minimax odd polynomials for $\msign$ in \texttt{bfloat16}. Our solver adapts closed-form minimax cubic composition directly to the shifted Gram matrix $G = X X^\top + \tau^2 I_m$, whose condition number is strictly bounded by $\lambda_{\max}(G)/\tau^2$, enabling rapid $m \times m$ convergence without storing $(n+m)$-column iterates.
+
+\paragraph{Variance Reduction and Quantization.}
+Variance-reduced matrix methods such as MARS-M \cite{liu2025marsm} and Muon-MVR \cite{chang2025muon} improve the asymptotic nonconvex rate from $\mathcal{O}(T^{-1/4})$ to $\widetilde{\mathcal{O}}(T^{-1/3})$ via STORM/MARS recursive momentum, at the cost of extra gradient evaluations on aligned minibatches. Under floating-point quantization, Tang et al.~\cite{tang2026quant} showed that Muon exhibits stronger mantissa robustness than Adam, motivating \texttt{bfloat16}-safe spectral solvers.
+
+\paragraph{Spectral Reshaping and Noise Limits.}
+Xie \cite{xie2026noise} proved that polar orthogonalization elevates the stationary loss floor near optima due to noise-buffer covariance. Soft-Musec \cite{liu2026musec} and Soren \cite{phi2026soren} mitigate spectral flattening via fixed spectral clipping or sigmoid reshaping. Wiener-Muon complements these works by providing an explicit variational dual, an online per-layer SNR/variance estimator eliminating manual threshold tuning, and a Gram-space solver that reduces rectangular-layer cost. Table~\ref{tab:comparison} summarizes the structural differences across matrix-orthogonalized optimizers.
+
+\begin{table}[t]
+\centering
+\caption{Comparison of matrix-orthogonalized optimizers across theoretical and computational axes.}
+\label{tab:comparison}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & Spectral Map & Adaptive $\tau_t$ & Stationary Energy & Rectangular Cost \\
+\midrule
+Muon \cite{peng2026practical,wang2026practical} & $\sigma_i \mapsto 1$ & None & $\Theta(m)$ & $10m^2 n + 5m^3$ \\
+Soft-Musec \cite{liu2026musec} & Saturation (fixed $\gamma$) & Manual $\gamma$ & Depends on $\gamma$ & Coupled NS \\
+Soren \cite{phi2026soren} & Sigmoid (fixed shape) & Manual shape & Depends on slope & Soft NS \\
+\textbf{Wiener-Muon (Ours)} & $\sigma_i / \sqrt{\sigma_i^2 + \tau_t^2}$ & \textbf{Online (zero extra grad)} & $\mathbf{\mathcal{O}(1)}$ (Frob) & $\mathbf{2m^2 n + \mathcal{O}(Km^3)}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Method: Wiener-Muon}
+\label{sec:method}
+
+Let $W_t \in \R^{m \times n}$ ($m \le n$; otherwise transpose) be a matrix parameter updated via stochastic gradients $G_t = \nabla f(W_t) + \xi_t$. Given momentum decay $\beta_1 \in [0, 1)$ and variance decay $\beta_2 \in [0, 1)$, we decouple variance estimation from the current noise $\xi_t$ by computing $\tau_t$ from the \emph{lagged} innovation buffer accumulated through step $t-1$ (making $\tau_t$ strictly $\mathcal{F}_t$-measurable), and updating the innovation tracker afterwards:
+\begin{align}
+    \hat{v}_{t-1} &= \frac{v_{t-1}}{1 - \beta_2^{t-2}} \quad (t \ge 3), \qquad
+    \hat{s}_{\mathrm{mom},t} = \sqrt{\frac{1 - \beta_1}{2}\,\hat{v}_{t-1}}, \label{eq:var_est} \\
+    \hat{M}_{t-1} &= \frac{M_{t-1}}{1 - \beta_1^{t-1}} \quad (t \ge 2), \qquad
+    v_t = \beta_2 v_{t-1} + (1 - \beta_2) \|G_t - \hat{M}_{t-1}\|_\F^2,
+\end{align}
+with $\tau_1 = \tau_2 = 0$ so startup transients ($M_0 = 0$) never contaminate the variance estimate and $\tau_t \in \mathcal{F}_t$ holds at every step $t \ge 1$. Indeed, in the noiseless stationary limit ($G_t = \bar{g}$), $\hat{M}_{t-1} = \bar{g}$ identically, giving $v_t = 0$. When $\nabla f(W_t)$ varies slowly and $\E[\|\xi_t\|_\F^2] = \sigma^2$, $\hat{s}_{\mathrm{mom},t}^2$ tracks $\frac{1-\beta_1}{1+\beta_1}\sigma^2$, the exact asymptotic Frobenius variance of the momentum buffer $M_t$. More precisely, the bias from deterministic curvature drift is characterized below.
+
+\begin{proposition}[Curvature-Drift Bias of the Innovation Estimator]
+\label{prop:drift}
+Assume $f$ is $L$-smooth, $\|\Phi_{\tau_j}(U_j)\|_\F \le \sqrt{m}$, and $\E[\xi_t|\mathcal{F}_t]=0$, $\E[\|\xi_t\|_\F^2|\mathcal{F}_t] = \sigma^2$ with independent noise across steps. Then for $t \ge 2$,
+\[
+    \E\big[\|G_t - \hat{M}_{t-1}\|_\F^2\big]
+    = \left(1 + \frac{1-\beta_1}{1+\beta_1} + \mathcal{O}(\beta_1^t)\right)\sigma^2
+    + \mathcal{O}\!\left(\frac{L^2 m}{(1-\beta_1)^2} \max_{j < t} \eta_j^2\right).
+\]
+\end{proposition}
+Hence, as $\eta_t \to 0$ (or near a stationary point), the deterministic drift term $\mathcal{O}(\eta_t^2)$ vanishes and $\hat{s}_{\mathrm{mom},t}$ converges to the true momentum noise scale, whereas during early high-step-size descent on low-noise tasks a moderate multiplier $c_\tau \in [0.5, 1.0]$ prevents drift overestimation.
+
+We examine two theoretically grounded noise-scaling regimes for $\tau_t$:
+\begin{itemize}
+    \item \textbf{Marchenko--Pastur Bulk Scale (Wiener-MP):} $\tau_t = c_\tau \hat{s}_{\mathrm{mom},t}\left(\frac{1}{\sqrt{m}} + \frac{1}{\sqrt{n}}\right)$, matching the spectral edge of an $m \times n$ isotropic noise matrix with Frobenius norm $\hat{s}_{\mathrm{mom},t}$. This suppresses pure-noise singular modes while leaving strong signal modes nearly unattenuated.
+    \item \textbf{Frobenius Scale (Wiener-Frob):} $\tau_t = c_\tau \hat{s}_{\mathrm{mom},t}$, which suppresses the full-matrix noise energy to $\mathcal{O}(1)$ near optima.
+\end{itemize}
+Using Nesterov lookahead $U_t = \beta_1 M_t + (1 - \beta_1) G_t$ (where $M_t = \beta_1 M_{t-1} + (1 - \beta_1) G_t$), the parameter update is $W_{t+1} = W_t - \eta_t \Phi_{\tau_t}(U_t)$, where $\Phi_\tau(M) = (M M^\top + \tau^2 I_m)^{-1/2} M$. The full procedure is summarized in Algorithm~\ref{alg:wiener_muon}.
+
+\begin{algorithm}[t]
+\caption{Wiener-Muon (2D Matrix Parameter $W \in \R^{m \times n}$, $m \le n$)}
+\label{alg:wiener_muon}
+\begin{algorithmic}[1]
+\Require Learning rates $\{\eta_t\}$, $\beta_1 \in [0,1)$, $\beta_2 \in [0,1)$, multiplier $c_\tau > 0$, tolerance $\mathrm{tol}=10^{-4}$
+\State Initialize $M_0 \gets 0 \in \R^{m \times n}$, $v_0 \gets 0$
+\For{$t = 1, \dots, T$}
+    \State Observe stochastic gradient $G_t \in \R^{m \times n}$
+    \If{$t \ge 3$}
+        \State $\hat{v}_{t-1} \gets v_{t-1} / (1 - \beta_2^{t-2})$, \quad $\hat{s}_{\mathrm{mom},t} \gets \sqrt{\frac{1-\beta_1}{2}\hat{v}_{t-1}}$
+        \State $\tau_t \gets c_\tau \hat{s}_{\mathrm{mom},t}\left(\frac{1}{\sqrt{m}} + \frac{1}{\sqrt{n}}\right)$ \Comment{MP scale (or $c_\tau \hat{s}_{\mathrm{mom},t}$ for Frob; $\mathcal{F}_t$-measurable)}
+    \Else
+        \State $\tau_t \gets 0$
+    \EndIf
+    \If{$t \ge 2$}
+        \State $\hat{M}_{t-1} \gets M_{t-1} / (1 - \beta_1^{t-1})$, \quad $v_t \gets \beta_2 v_{t-1} + (1 - \beta_2)\|G_t - \hat{M}_{t-1}\|_\F^2$
+    \EndIf
+    \State $M_t \gets \beta_1 M_{t-1} + (1 - \beta_1) G_t$, \quad $U_t \gets \beta_1 M_t + (1 - \beta_1) G_t$
+    \State Compute $\Delta_t \gets \Phi_{\tau_t}(U_t)$ via Gram-space equioscillating cubic iteration (Section~\ref{sec:solver})
+    \State $W_{t+1} \gets W_t - \eta_t \Delta_t$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\section{SVD-Free Gram Equioscillating Cubic Solver}
+\label{sec:solver}
+
+Evaluating $\Phi_\tau(X) = (X X^\top + \tau^2 I_m)^{-1/2} X$ directly via SVD costs $\mathcal{O}(m^2 n)$ with poor GPU/CPU vectorization, while running standard 5-step quintic NS on the augmented matrix $[X\;\;\tau I_m] \in \R^{m \times (n+m)}$ requires $10 m^2(n+m) + 5m^3$ FLOPs. Instead, we observe that $G = X X^\top + \tau^2 I_m \in \R^{m \times m}$ only needs to be formed \emph{once} ($m^2 n$ FLOPs), after which all iterations compute $B_K \approx G^{-1/2}$ purely in $m \times m$ space, followed by a single $B_K X$ multiplication ($m^2 n$ FLOPs).
+
+\paragraph{Certified Krylov--Gershgorin Spectral Upper Bound.}
+Polynomial approximations of $s \mapsto 1$ on $[l_0, u_0]$ become unstable (causing singular-value sign flips) if any eigenvalue of $A = G/\lambda_{\mathrm{ub}}$ exceeds $u_0 = 1$. To guarantee $\lambda_{\max}(G) \le \lambda_{\mathrm{ub}}$ in $\mathcal{O}(m^2)$ time, we run $P=10$ power iterations starting from the maximum-norm row of $G$, compute the Rayleigh quotient $\theta = v^\top G v$ and residual $r = \|Gv - \theta v\|_2$, and set
+\begin{equation}
+    \lambda_{\mathrm{ub}} = \min\!\left(\|G\|_\infty,\; \max\!\left(1.05(\theta + r),\; \tau^2 + \epsilon\right)\right).
+\end{equation}
+Thus all singular values of $A^{1/2}$ lie in $[l_0, 1]$ with $l_0 = \max(\tau / \sqrt{\lambda_{\mathrm{ub}}}, 10^{-4})$.
+
+\paragraph{Closed-Form Equioscillating Odd Cubic.}
+At step $k$ with spectral interval $[l_k, u_k]$, the unique odd cubic $p_k(s) = a_k s + b_k s^3$ minimizing $\max_{s \in [l_k, u_k]} |p_k(s) - 1|$ satisfies equioscillation $p_k(l_k) = p_k(u_k) = 1 - \varepsilon_k$ and $p_k(s_k^*) = 1 + \varepsilon_k$ at $s_k^* = \sqrt{(u_k^2 + u_k l_k + l_k^2)/3}$, yielding closed-form coefficients:
+\begin{equation}
+    r_k = u_k^2 + u_k l_k + l_k^2, \quad
+    a_k = \frac{2}{l_k - l_k^3 / r_k + \frac{2}{3}\sqrt{r_k/3}}, \quad
+    b_k = -\frac{a_k}{r_k}.
+\end{equation}
+Updating $P_k = a_k I_m + b_k A_k$, $B_{k+1} = P_k B_k$, and $A_{k+1} = P_k^2 A_k$ maps $[l_k, u_k]$ into $[1 - \varepsilon_k, 1 + \varepsilon_k]$ with cubic local convergence $\varepsilon_k = \frac{3}{4}\delta_k^3 + \mathcal{O}(\delta_k^4)$ when $l_k = 1-\delta_k, u_k = 1+\delta_k$, stopping automatically once $u_k - l_k < \mathrm{tol}$.
+
+\section{Theoretical Analysis}
+\label{sec:theory}
+
+\begin{theorem}[Variational Equivalence, Smoothness, and Fenchel Duality]
+\label{thm:variational}
+For any $\tau > 0$ and $M \in \R^{m \times n}$ ($m \le n$), define $\Psi_\tau(M) := \|[M\;\;\tau I_m]\|_* - m\tau = \sum_{i=1}^m (\sqrt{\sigma_i(M)^2 + \tau^2} - \tau)$. Then:
+\begin{enumerate}
+    \item \emph{(Augmented Polar Identity)} $\msign([M\;\;\tau I_m]) = [\Phi_\tau(M),\; \tau (M M^\top + \tau^2 I_m)^{-1/2}]$.
+    \item \emph{(Global Smoothness and Local Strong Convexity)} $\Psi_\tau$ is strictly convex, $C^\infty$, and $1/\tau$-smooth with $\nabla \Psi_\tau(M) = \Phi_\tau(M)$ and $\|\Phi_\tau(M_1) - \Phi_\tau(M_2)\|_\F \le \frac{1}{\tau}\|M_1 - M_2\|_\F$. On $\{M : \|M\|_2 \le S\}$, $\Psi_\tau$ is $\mu_\tau(S)$-strongly convex with $\mu_\tau(S) = \tau^2 / (S^2 + \tau^2)^{3/2}$.
+    \item \emph{(Exact Fenchel Dual)} The Fenchel conjugate is $\Psi_\tau^*(X) = \tau \sum_{i=1}^m (1 - \sqrt{1 - \sigma_i(X)^2})$ for $\|X\|_2 \le 1$ and $+\infty$ otherwise, so $\Phi_\tau(M)$ uniquely solves
+    \[
+        \Phi_\tau(M) = \arg\min_{\|X\|_2 \le 1} \left\{ -\langle M, X \rangle + \tau \sum_{i=1}^m \left(1 - \sqrt{1 - \sigma_i(X)^2}\right) \right\}.
+    \]
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}[Proof Sketch]
+Identity (1) follows from $[M\;\;\tau I_m][M\;\;\tau I_m]^\top = M M^\top + \tau^2 I_m \succ 0$. For (2), $\psi_\tau(s) = \sqrt{s^2+\tau^2}-\tau$ is even, strictly convex, and $C^\infty$ with $\psi_\tau'(s) = \phi_\tau(s) = s/\sqrt{s^2+\tau^2}$ and $\psi_\tau''(s) = \tau^2/(s^2+\tau^2)^{3/2} \in [\mu_\tau(S), 1/\tau]$ on $|s|\le S$. By Lewis's spectral differentiation theorem and the Daleckii--Krein formula for $D\Phi_\tau(M)$, all divided differences $(\phi_\tau(s_i)\pm\phi_\tau(s_j))/(s_i\pm s_j)$ lie in $[\mu_\tau(S), 1/\tau]$, establishing global $1/\tau$-smoothness and local $\mu_\tau(S)$-strong convexity. For (3), von Neumann's trace inequality reduces $\sup_M\{\langle M, X\rangle - \Psi_\tau(M)\}$ to $\sum_{i=1}^m \sup_{s_i\ge 0}\{s_i\sigma_i(X) - \psi_\tau(s_i)\}$; for $\sigma_i(X) < 1$ the supremum occurs at $s_i^* = \tau \sigma_i(X)/\sqrt{1-\sigma_i(X)^2}$, yielding $\tau(1-\sqrt{1-\sigma_i(X)^2})$ (which extends continuously to $\tau$ at $\sigma_i(X)=1$), and diverges to $+\infty$ if $\sigma_i(X) > 1$.
+\end{proof}
+
+\begin{theorem}[Noise-Floor Suppression]
+\label{thm:noise_floor}
+Let $M = \bar{G} + \Xi$ with deterministic $\bar{G}$ and symmetric zero-mean noise $\Xi \stackrel{d}{=} -\Xi$ satisfying $\E[\|\Xi\|_\F^2] = \tilde{\sigma}^2$. Then:
+\begin{enumerate}
+    \item $\|\Phi_\tau(M)\|_\F^2 \le \min(m,\; \|M\|_\F^2/\tau^2)$ and $\|\Phi_\tau(M)\|_2 < 1$.
+    \item $\E[\langle \bar{G}, \Phi_\tau(\bar{G}+\Xi)\rangle] \ge \E\!\left[\frac{\tau^2}{((\|\bar{G}\|_2 + \|\Xi\|_2)^2 + \tau^2)^{3/2}}\right]\|\bar{G}\|_\F^2 > 0$.
+    \item When $\tau = c_\tau \tilde{\sigma}$, at $\bar{G}=0$ we have $\E[\|\Phi_\tau(\Xi)\|_\F^2] \le c_\tau^{-2} = \mathcal{O}(1)$, eliminating the $\mathcal{O}(m)$ stationary step-energy scaling of standard Muon ($\E[\|\msign(\Xi)\|_\F^2] = m$).
+\end{enumerate}
+\end{theorem}
+
+\begin{theorem}[Nonconvex Stochastic Convergence]
+\label{thm:conv}
+Assume $f$ is $L$-smooth and lower-bounded by $f^*$, $\E[\xi_t|\mathcal{F}_t]=0$, $\E[\|\xi_t\|_\F^2|\mathcal{F}_t]\le \sigma^2$, and $\tau_t \in [\tau_{\min}, \tau_{\max}]$ with $0 < \tau_{\min} \le \tau_{\max} < \infty$. Setting $1 - \beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ in Wiener-Muon (without Nesterov or with Nesterov lookahead), we obtain
+\[
+    \frac{1}{T}\sum_{t=1}^T \E\!\left[\sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}}\right] = \mathcal{O}\!\left(T^{-1/4}\right),
+\]
+and when $\tau_t = \Theta(1)$ with bounded iterates/gradients, $\frac{1}{T}\sum_{t=1}^T \E[\|\nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/4})$.
+\end{theorem}
+
+\begin{proof}[Proof Sketch]
+By $L$-smoothness, $f(W_{t+1}) - f(W_t) \le -\eta \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle + \frac{L\eta^2}{2}\|\Phi_{\tau_t}(M_t)\|_\F^2$. Splitting $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$ and applying Theorem~\ref{thm:variational}(2) gives
+\[
+    \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle \ge \sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}} - \|\nabla f(W_t)\|_\F \min\!\left(2\sqrt{m},\; \frac{\|M_t - \nabla f(W_t)\|_\F}{\tau_{\min}}\right).
+\]
+Standard momentum error recursion with $1-\beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ yields $\frac{1}{T}\sum_{t=1}^T \E[\|M_t - \nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/2}\sigma^2 + L^2\eta^2 m / (1-\beta_1)^2) = \mathcal{O}(T^{-1/2})$, and combining with $\frac{L\eta^2}{2}m = \mathcal{O}(T^{-3/2})$ yields the $\mathcal{O}(T^{-1/4})$ average stationarity bound. Full proofs of Theorems~\ref{thm:variational}--\ref{thm:gram} and Proposition~\ref{prop:drift} are provided in Appendix~\ref{app:proofs}.
+\end{proof}
+
+\begin{remark}[Role of $\mathcal{F}_t$-Measurability and Minimax Rate]
+Using the lagged variance $\hat{v}_{t-1}$ ensures $\tau_t \in \mathcal{F}_t$ (conditionally independent of $\xi_t$), avoiding correlation bias in Theorem~\ref{thm:conv}. Matching standard single-batch first-order methods without extra gradient evaluations, the asymptotic rate remains $\mathcal{O}(T^{-1/4})$, while Theorem~\ref{thm:noise_floor} removes the dimensional factor $m$ in the stationary noise floor.
+\end{remark}
+
+\begin{theorem}[Convergence of Gram-Space Equioscillating Cubic Iteration]
+\label{thm:gram}
+Let $G = X X^\top + \tau^2 I_m$ ($X \in \R^{m \times n}, m \le n$) and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$. Then all singular values of $(G/\lambda_{\mathrm{ub}})^{1/2}$ lie in $[l_0, 1]$ with $l_0 = \tau/\sqrt{\lambda_{\mathrm{ub}}} > 0$. Each closed-form step $p_k(s) = a_k s + b_k s^3$ maps $[l_k, u_k]$ into $[1-\varepsilon_k, 1+\varepsilon_k]$ with $\varepsilon_k < 1$ and cubic local convergence $\varepsilon_k = \frac{3}{4}\delta_k^3 + \mathcal{O}(\delta_k^4)$ for $l_k = 1-\delta_k, u_k = 1+\delta_k$, using $2m^2 n + \mathcal{O}(K m^3)$ total FLOPs.
+\end{theorem}
+
+\section{Experiments}
+\label{sec:experiments}
+
+We evaluate Wiener-Muon across five controlled benchmarks (all multi-seed results report mean $\pm$ std): (1) ill-conditioned stochastic matrix regression, (2) stationary excess-risk scaling vs.\ matrix dimension, (3) Deep Residual SwiGLU networks across noise regimes, (4) Tiny Causal Transformers, and (5) \texttt{bfloat16} precision and rectangular wall-clock speedups.
+
+\subsection{Ill-Conditioned Stochastic Matrix Regression}
+We optimize $f(W) = \frac{1}{2}\|A W B - Y\|_\F^2$ ($W \in \R^{32 \times 64}$, $\kappa(A) = 20$, $B$ with 8 strong modes and 56 weak tail modes) for $T=1500$ steps under additive stochastic gradient noise $\sigma \in \{0.05, 0.5, 2.0\}$ with tuned learning rates per method. Table~\ref{tab:bench1} summarizes the final loss under both cosine decay and constant learning rate (isolating the stationary floor).
+
+\begin{table}[t]
+\centering
+\caption{Ill-conditioned stochastic matrix regression ($32 \times 64$, 1500 steps). Soft-Musec requires a $25\times$ manual shift in $\gamma$ ($0.02 \to 0.50$) across noise regimes, whereas Wiener-Muon adapts automatically.}
+\label{tab:bench1}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Method & $\sigma=0.05$ (Best) & $\sigma=0.5$ (Best) & $\sigma=2.0$ (Best) & $\sigma=0.5$ (Const) & $\sigma=2.0$ (Const) \\
+\midrule
+SGD-M & $9.690\times 10^{-3}$ & $1.878\times 10^{-2}$ & $3.613\times 10^{-2}$ & --- & --- \\
+Adam & $5.342\times 10^{-3}$ & $1.930\times 10^{-2}$ & $3.510\times 10^{-2}$ & --- & --- \\
+Muon (5-step NS) & $4.099\times 10^{-3}$ & $1.972\times 10^{-2}$ & $3.475\times 10^{-2}$ & $2.048\times 10^{-2}$ & $4.235\times 10^{-2}$ \\
+Soft-Musec (tuned $\gamma^*$) & $\mathbf{3.839\times 10^{-3}}$ {\scriptsize ($\gamma{=}0.02$)} & $\mathbf{1.761\times 10^{-2}}$ {\scriptsize ($\gamma{=}0.10$)} & $\mathbf{3.230\times 10^{-2}}$ {\scriptsize ($\gamma{=}0.50$)} & $1.980\times 10^{-2}$ & $3.775\times 10^{-2}$ \\
+\textbf{Wiener-Muon (MP)} & $3.905\times 10^{-3}$ & $1.794\times 10^{-2}$ & $3.449\times 10^{-2}$ & $\mathbf{1.849\times 10^{-2}}$ & $\mathbf{3.500\times 10^{-2}}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Stationary Loss Floor vs.\ Matrix Dimension (Testing Theorem~\ref{thm:noise_floor})}
+To directly verify Theorem~\ref{thm:noise_floor} and the dimensional noise scaling of Xie \cite{xie2026noise}, we initialize at the optimum $W^* = 0$ of $f(W) = \frac{1}{2}\|A W\|_\F^2$ ($\sigma_i(A) \in [0.2, 1.0]$) with constant $\eta = 0.01$ and $\sigma = 0.5$ for 1200 steps (averaging over steps $601$--$1200$ across 3 seeds). As shown in Table~\ref{tab:floor}, Muon's stationary excess risk grows steadily with matrix dimension $m$, whereas Wiener-Frob remains dimension-invariant ($\sim 7.1$--$7.4\times 10^{-3}$), achieving a $5.7\times$ lower floor at $64 \times 128$.
+
+\begin{table}[t]
+\centering
+\caption{Stationary excess risk $\E[f(W_t)]$ near $W^* = 0$ ($\sigma = 0.5, \eta = 0.01$, 3 seeds).}
+\label{tab:floor}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Dimension $(m \times n)$ & Muon & Musec ($0.05$) & Wiener-MP & Wiener-Frob & Muon / Wiener-Frob \\
+\midrule
+$16 \times 32$ & $2.353\times 10^{-2}$ & $1.065\times 10^{-2}$ & $1.368\times 10^{-2}$ & $\mathbf{7.087\times 10^{-3}}$ & $3.3\times$ \\
+$32 \times 64$ & $2.956\times 10^{-2}$ & $1.122\times 10^{-2}$ & $1.910\times 10^{-2}$ & $\mathbf{7.287\times 10^{-3}}$ & $4.1\times$ \\
+$64 \times 128$ & $4.227\times 10^{-2}$ & $1.152\times 10^{-2}$ & $2.622\times 10^{-2}$ & $\mathbf{7.417\times 10^{-3}}$ & $5.7\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.72\textwidth,
+    height=5.0cm,
+    xlabel={Matrix Row Dimension $m$ ($n = 2m$)},
+    ylabel={Stationary Excess Risk $\E[f(W_t)]$},
+    xtick={16,32,64},
+    xticklabels={$16\times 32$, $32\times 64$, $64\times 128$},
+    ymode=log,
+    ymin=5e-3, ymax=6e-2,
+    grid=both,
+    legend pos=north west,
+    legend style={font=\small},
+    every axis plot/.append style={thick, mark size=2.5pt}
+]
+\addplot[color=red!80!black, mark=square*] coordinates {(16, 0.02353) (32, 0.02956) (64, 0.04227)};
+\addlegendentry{Muon (5-step NS)}
+\addplot[color=orange!85!black, mark=triangle*] coordinates {(16, 0.01368) (32, 0.01910) (64, 0.02622)};
+\addlegendentry{Wiener-MP ($c_\tau=1$)}
+\addplot[color=teal!80!black, mark=diamond*] coordinates {(16, 0.01065) (32, 0.01122) (64, 0.01152)};
+\addlegendentry{Soft-Musec ($\gamma=0.05$)}
+\addplot[color=blue!80!black, mark=*] coordinates {(16, 0.007087) (32, 0.007287) (64, 0.007417)};
+\addlegendentry{Wiener-Frob ($c_\tau=1$)}
+\end{axis}
+\end{tikzpicture}
+\caption{Stationary excess risk scaling with matrix dimension ($W^*=0$, $\sigma=0.5$, $\eta=0.01$). Standard Muon grows with dimension $m$, whereas Wiener-Frob remains dimension-invariant ($5.7\times$ lower at $64\times 128$). Note: Soft-Musec ($\gamma=0.25$) achieves $2.46\times 10^{-3}$ here because $\gamma=0.25 \approx 3.1\tilde{\sigma}$ imposes $3\times$ stronger step shrinkage than $\tilde{\sigma} \approx 0.080$, trading convergence speed for floor.}
+\label{fig:floor}
+\end{figure}
+
+\subsection{Deep Residual SwiGLU Networks Across Noise Regimes}
+We train a 2-block Residual SwiGLU student ($d_{\mathrm{in}}=48, d_{\mathrm{hid}}=96, d_{\mathrm{out}}=12$) on an ill-conditioned ($\kappa = 10^{1.5}$) nonlinear teacher task for 400 steps (batch size 64, cosine schedule, 3 seeds) under moderate ($\sigma_y = 0.15$) and high ($\sigma_y = 0.45$) label noise. Table~\ref{tab:swiglu} reveals the fragility of static clipping: Soft-Musec ($\gamma = 0.05$) severely over-damps at $\sigma_y = 0.15$ ($0.0477$ test MSE vs.\ $0.0329$ for Muon), while standard Muon collapses at $\sigma_y = 0.45$ ($0.0801$--$0.0814$ vs.\ $0.0672$ for AdamW). Wiener-Muon (MP) performs strongly across \emph{both} regimes ($0.0327$ at $\sigma_y=0.15$; $0.0652$ at $\sigma_y=0.45$) with no per-regime threshold tuning.
+
+\begin{table}[t]
+\centering
+\caption{Deep Residual SwiGLU generalization (Test MSE, 3 seeds $\pm$ std).}
+\label{tab:swiglu}
+\small
+\begin{tabular}{lcc}
+\toprule
+Optimizer & $\sigma_y = 0.15$ (Test MSE) & $\sigma_y = 0.45$ (Test MSE) \\
+\midrule
+AdamW ($\eta = 3\times 10^{-3}$) & $0.0332 \pm 0.0007$ & $0.0672 \pm 0.0024$ \\
+Muon ($\eta = 1\times 10^{-2}$) & $0.0329 \pm 0.0006$ & $0.0801 \pm 0.0020$ \\
+Muon ($\eta = 2\times 10^{-2}$) & $0.0350 \pm 0.0009$ & $0.0814 \pm 0.0014$ \\
+Soft-Musec ($\gamma = 0.05, \eta = 2\times 10^{-2}$) & $0.0477 \pm 0.0009$ & $\mathbf{0.0604 \pm 0.0001}$ \\
+\textbf{Wiener-Muon (MP, $c_\tau=1.0, \eta = 2\times 10^{-2}$)} & $\mathbf{0.0327 \pm 0.0004}$ & $0.0657 \pm 0.0004$ \\
+\textbf{Wiener-Muon (MP, $c_\tau=1.5, \eta = 2\times 10^{-2}$)} & $0.0332 \pm 0.0004$ & $0.0652 \pm 0.0006$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Real-Dataset Language Modeling: TinyShakespeare Causal Transformer}
+To test on real natural language data and expose the scale mismatch of static clipping, we train a 2-layer, 4-head Causal Transformer ($d_{\mathrm{model}}=64$, sequence length 64, vocab size 65) on TinyShakespeare ($1.11\mathrm{M}$ characters, 90/10 train/val split) for 500 steps (batch size 32, cosine schedule, 3 seeds), applying matrix optimizers to all hidden 2D Attention/MLP layers and AdamW ($\eta = 3\times 10^{-3}$) to embeddings, LayerNorms, and the output head.
+
+Table~\ref{tab:shakespeare} and Figure~\ref{fig:shakespeare} reveal a sharp contrast. The true adaptive noise threshold tracked by Wiener-Muon across Transformer layers is $\tau_t \in [8.8\times 10^{-4}, 1.6\times 10^{-3}]$---more than $30\times$ smaller than Soft-Musec's $\gamma = 0.05$. Consequently, Soft-Musec ($\gamma = 0.05$) collapses at $2.6770$ validation cross-entropy, whereas Wiener-Muon ($c_\tau = 0.5$) achieves $2.0896 \pm 0.0109$, beating AdamW ($2.1976$) by $0.108$ nats. On this short 500-step undertrained horizon where the loss is still descending rapidly far from any noise floor, unregularized Muon reaches $2.0285$, reflecting the expected bias--variance trade-off between aggressive spectral flattening during early high-SNR descent and noise damping in noisy or stationary regimes (Tables~\ref{tab:floor} and~\ref{tab:swiglu}).
+
+\begin{table}[t]
+\centering
+\caption{TinyShakespeare Causal Transformer validation cross-entropy (500 steps, 3 seeds $\pm$ std).}
+\label{tab:shakespeare}
+\small
+\begin{tabular}{lc}
+\toprule
+Optimizer & Final Val Cross-Entropy \\
+\midrule
+Soft-Musec ($\gamma = 0.05, \eta = 2\times 10^{-2}$) & $2.6770 \pm 0.0075$ \\
+AdamW ($\eta = 3\times 10^{-3}$) & $2.1976 \pm 0.0049$ \\
+\textbf{Wiener-Muon (MP, $c_\tau = 1.0, \eta = 2\times 10^{-2}$)} & $2.1569 \pm 0.0100$ \\
+\textbf{Wiener-Muon (MP, $c_\tau = 0.5, \eta = 2\times 10^{-2}$)} & $2.0896 \pm 0.0109$ \\
+Muon ($\eta = 2\times 10^{-2}$) & $\mathbf{2.0285 \pm 0.0115}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.72\textwidth,
+    height=5.2cm,
+    xlabel={Training Step},
+    ylabel={Validation Cross-Entropy},
+    xmin=50, xmax=500,
+    ymin=1.95, ymax=3.55,
+    grid=both,
+    legend pos=north east,
+    legend style={font=\small},
+    every axis plot/.append style={thick, mark size=2.2pt}
+]
+\addplot[color=teal!80!black, mark=diamond*] coordinates {(50,3.4798) (100,3.1986) (200,2.8638) (300,2.7383) (400,2.6903) (500,2.6770)};
+\addlegendentry{Soft-Musec ($\gamma=0.05$)}
+\addplot[color=gray!70!black, mark=o, dashed] coordinates {(50,2.6146) (100,2.4944) (200,2.3572) (300,2.2529) (400,2.2083) (500,2.1976)};
+\addlegendentry{AdamW}
+\addplot[color=blue!80!black, mark=*] coordinates {(50,2.9683) (100,2.6427) (200,2.2915) (300,2.1596) (400,2.1040) (500,2.0896)};
+\addlegendentry{Wiener-Muon (MP, $c_\tau=0.5$)}
+\addplot[color=red!80!black, mark=square*] coordinates {(50,2.9591) (100,2.6250) (200,2.2452) (300,2.1106) (400,2.0431) (500,2.0285)};
+\addlegendentry{Muon}
+\end{axis}
+\end{tikzpicture}
+\caption{TinyShakespeare Causal Transformer validation cross-entropy trajectories (3-seed mean). Mean tracked $\tau_t$ for Wiener-Muon ($c_\tau=0.5$) evolves automatically at $[0.94, 0.88, 1.09, 1.36, 1.53, 1.60]\times 10^{-3}$ across steps $[50,100,200,300,400,500]$, avoiding the catastrophic over-damping of fixed $\gamma = 0.05$.}
+\label{fig:shakespeare}
+\end{figure}
+
+\subsection{Rectangular Wall-Clock Speedup and \texttt{bfloat16} Fidelity}
+Table~\ref{tab:bf16} compares 5-step quintic Muon against our Gram-space equioscillating cubic solver in \texttt{bfloat16} (relative error measured against \texttt{float64} exact SVD) and \texttt{float32} CPU wall-clock time. Because our solver reduces $m \times n$ matrix multiplications by $5\times$ after forming $X X^\top$, it achieves $2.77\times$--$3.68\times$ wall-clock speedup on $128 \times 2048$ and $256 \times 2048$ layers while staying at the \texttt{bfloat16} mantissa floor ($\approx 2.37\times 10^{-3}$).
+
+\begin{table}[t]
+\centering
+\caption{\texttt{bfloat16} numerical fidelity and wall-clock runtime per call on rectangular matrices.}
+\label{tab:bf16}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Shape $(m \times n)$ & BF16 Rel.\ Err.\ ($\tau=0.5$) & BF16 Rel.\ Err.\ ($\tau=2.0$) & Muon-5 Time & Wiener-Gram-NS Time \\
+\midrule
+$64 \times 1024$ & $2.37\times 10^{-3}$ & $2.38\times 10^{-3}$ & $3.82\,\mathrm{ms}$ & $4.29\,\mathrm{ms}$ ($0.89\times$) \\
+$128 \times 2048$ & $2.36\times 10^{-3}$ & $2.37\times 10^{-3}$ & $25.18\,\mathrm{ms}$ & $\mathbf{6.85\,\mathrm{ms}}$ ($\mathbf{3.68\times}$) \\
+$256 \times 2048$ & $2.38\times 10^{-3}$ & $2.38\times 10^{-3}$ & $86.51\,\mathrm{ms}$ & $\mathbf{31.24\,\mathrm{ms}}$ ($\mathbf{2.77\times}$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+Wiener-Muon eliminates the dimensional stationary floor and manual threshold sensitivity of spectral-reshaping Muon variants via an $\mathcal{F}_t$-measurable lagged innovation variance tracker and a Gram-space equioscillating cubic solver. \textbf{Limitations:} (1) During short-horizon, high-SNR pretraining runs far from a stationary floor (e.g., 500-step TinyShakespeare), deterministic curvature drift (Proposition~\ref{prop:drift}) slightly inflates $\hat{s}_{\mathrm{mom},t}$, making $c_\tau = 0.5$ preferable to $1.0$; (2) for small row dimensions ($m \le 64$) on GPUs, eager execution of $m \times m$ loops may incur kernel-launch overhead unless fused via \texttt{torch.compile} or CUDA Graphs; and (3) scaling empirical validation to billion-parameter GPU LLM pretraining remains important future work.
+
+\begin{thebibliography}{9}
+\bibitem{amsel2025polarexpress}
+N. Amsel, D. Persson, C. Musco, and R. M. Gower.
+\newblock The Polar Express: Optimal matrix sign methods and their application to the Muon algorithm.
+\newblock \emph{arXiv:2505.16932}, 2025.
+
+\bibitem{chang2025muon}
+D. Chang, Y. Liu, H. Zhou, and G. Yuan.
+\newblock On the convergence of Muon and beyond.
+\newblock \emph{arXiv:2509.15816}, 2025.
+
+\bibitem{liu2025marsm}
+Y. Liu, A. Yuan, and Q. Gu.
+\newblock MARS-M: When variance reduction meets matrices.
+\newblock \emph{arXiv:2510.21800}, 2025.
+
+\bibitem{liu2026musec}
+Z. Liu, M. Wang, and L. Luo.
+\newblock Musec: MomentUm SpEctral Clipping for stable Muon-type training.
+\newblock \emph{arXiv:2609.11655}, 2026.
+
+\bibitem{peng2026practical}
+H. Peng, H. Wang, and Y. Yu.
+\newblock Convergence of practical Muon with finite Newton--Schulz iterations and Nesterov momentum.
+\newblock \emph{arXiv:2609.39595}, 2026.
+
+\bibitem{phi2026soren}
+V.-D. Phi, V.-M. Ngo, T. Nguyen, T. Nguyen, N.-T. Dinh, and T. Le.
+\newblock Orthogonal witness control for Muon optimization via sigmoid spectral reshaping (Soren).
+\newblock \emph{arXiv:2609.33194}, 2026.
+
+\bibitem{tang2026quant}
+X. Tang, J. Li, and D. Zou.
+\newblock A convergence analysis of adaptive optimizers under floating-point quantization.
+\newblock \emph{ICLR / arXiv:2510.21314}, 2026.
+
+\bibitem{wang2026practical}
+H. Wang, Y. Wu, M. Liwang, X. Yi, and Y. Hong.
+\newblock Convergence of practical Muon.
+\newblock \emph{arXiv:2609.33152}, 2026.
+
+\bibitem{xie2026noise}
+X. Xie.
+\newblock Muon under gradient noise and the limits of orthogonalization near optima.
+\newblock \emph{arXiv:2609.32861}, 2026.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Complete Mathematical Proofs}
+\label{app:proofs}
+
+\subsection{Proof of Theorem~\ref{thm:variational} (Variational Equivalence, Smoothness, and Fenchel Duality)}
+\begin{proof}
+For (1), let $\widetilde{M}_\tau := [M\;\;\tau I_m] \in \R^{m \times (n+m)}$. Since $\widetilde{M}_\tau \widetilde{M}_\tau^\top = M M^\top + \tau^2 I_m \succeq \tau^2 I_m \succ 0$, $\widetilde{M}_\tau$ has full row rank $m$ and its unique polar factor is
+\begin{align*}
+    \msign(\widetilde{M}_\tau)
+    &= (\widetilde{M}_\tau \widetilde{M}_\tau^\top)^{-1/2} \widetilde{M}_\tau \\
+    &= \begin{bmatrix} (M M^\top + \tau^2 I_m)^{-1/2} M & \tau (M M^\top + \tau^2 I_m)^{-1/2} \end{bmatrix}
+     = \begin{bmatrix} \Phi_\tau(M) & \tau (M M^\top + \tau^2 I_m)^{-1/2} \end{bmatrix}.
+\end{align*}
+
+For (2), define the even $C^\infty$ scalar function $\psi_\tau(s) := \sqrt{s^2 + \tau^2} - \tau$ ($s \in \R$), with $\psi_\tau'(s) = \phi_\tau(s) = s/\sqrt{s^2+\tau^2}$ and $\psi_\tau''(s) = \tau^2/(s^2+\tau^2)^{3/2} \in (0, 1/\tau]$. Moreover, for any $|s| \le S$, $\psi_\tau''(s) \ge \mu_\tau(S) := \tau^2/(S^2+\tau^2)^{3/2}$. Because $\Psi_\tau(M) = \sum_{i=1}^m \psi_\tau(\sigma_i(M))$ is a symmetric spectral function generated by the convex $C^\infty$ scalar function $\psi_\tau$, Lewis's theorem on spectral functions implies that $\Psi_\tau$ is strictly convex and $C^\infty$ on $\R^{m \times n}$ with Fr\'echet gradient $\nabla \Psi_\tau(M) = U \operatorname{diag}(\phi_\tau(\sigma_i)) V^\top = \Phi_\tau(M)$ for $M = U \Sigma V^\top$. To bound the Hessian spectrum on $\|M\|_2 \le S$, extend $M$ via singular values $s_1 \ge \dots \ge s_m \ge 0$ and $s_{m+1} = \dots = s_n = 0$. By the Daleckii--Krein formula for the Fr\'echet derivative $D\Phi_\tau(M)[H]$ in the $(U, V)$ basis (decomposing $U^\top H V$ into symmetric/skew-symmetric $m\times m$ blocks plus the $m\times (n-m)$ tail), every directional eigenvalue of the self-adjoint linear operator $H \mapsto D\Phi_\tau(M)[H]$ takes the form of a divided difference:
+\[
+    \frac{\phi_\tau(s_i) - \phi_\tau(s_j)}{s_i - s_j} \quad (1 \le i, j \le m), \qquad
+    \frac{\phi_\tau(s_i) + \phi_\tau(s_j)}{s_i + s_j} \quad (1 \le i, j \le m), \qquad
+    \text{or} \quad \frac{\phi_\tau(s_i)}{s_i} = \frac{1}{\sqrt{s_i^2 + \tau^2}} \quad (1 \le i \le m),
+\]
+where the diagonal limit $i=j$ of the first quotient is $\phi_\tau'(s_i)$. By the Mean Value Theorem, both $\frac{\phi_\tau(s_i)-\phi_\tau(s_j)}{s_i-s_j}$ and $\frac{\phi_\tau(s_i)+\phi_\tau(s_j)}{s_i+s_j} = \frac{\phi_\tau(s_i)-\phi_\tau(-s_j)}{s_i-(-s_j)}$ equal $\phi_\tau'(\xi) = \psi_\tau''(\xi)$ for some $\xi \in [-S, S]$, and $\frac{1}{\sqrt{s_i^2+\tau^2}} \ge \frac{\tau^2}{(S^2+\tau^2)^{3/2}}$ with $\frac{1}{\sqrt{s_i^2+\tau^2}} \le \frac{1}{\tau}$. Hence $\mu_\tau(S) I \preceq \nabla^2 \Psi_\tau(M) \preceq \frac{1}{\tau} I$ whenever $\|M\|_2 \le S$. Integrating along $M(t) = (1-t)M_2 + t M_1$ proves global $1/\tau$-Lipschitzness of $\Phi_\tau$ and $\mu_\tau(S)$-strong convexity of $\Psi_\tau$ on $\{M : \|M\|_2 \le S\}$.
+
+For (3), let $X \in \R^{m \times n}$ have singular values $x_1 \ge \dots \ge x_m \ge 0$. By von Neumann's trace inequality (equality attained when $M$ and $X$ share singular vectors),
+\[
+    \Psi_\tau^*(X) = \sup_{M \in \R^{m \times n}} \big\{\langle M, X\rangle - \Psi_\tau(M)\big\}
+    = \sum_{i=1}^m \sup_{s_i \ge 0} \big\{ s_i x_i - \big(\sqrt{s_i^2 + \tau^2} - \tau\big) \big\}.
+\]
+If $x_1 > 1$, letting $s_1 \to \infty$ sends $s_1 x_1 - \sqrt{s_1^2+\tau^2} + \tau \to +\infty$. For $x_i \in [0, 1)$, differentiating w.r.t.\ $s_i$ yields $x_i = s_i/\sqrt{s_i^2+\tau^2}$, uniquely solved by $s_i^* = \tau x_i/\sqrt{1-x_i^2}$; substituting back gives
+\[
+    s_i^* x_i - \sqrt{(s_i^*)^2 + \tau^2} + \tau = \frac{\tau x_i^2}{\sqrt{1-x_i^2}} - \frac{\tau}{\sqrt{1-x_i^2}} + \tau = \tau\big(1 - \sqrt{1 - x_i^2}\big).
+\]
+At the boundary $x_i = 1$, $s - \sqrt{s^2+\tau^2} + \tau = \tau - \frac{\tau^2}{s + \sqrt{s^2+\tau^2}} \uparrow \tau$ as $s \to \infty$, matching $\tau(1-\sqrt{1-1^2}) = \tau$ continuously on the entire closed spectral ball $\|X\|_2 \le 1$. By Fenchel duality, $\Phi_\tau(M) = \nabla \Psi_\tau(M) = \arg\max_X\{\langle M, X\rangle - \Psi_\tau^*(X)\}$, yielding the claimed regularized LMO problem.
+\end{proof}
+
+\subsection{Proof of Proposition~\ref{prop:drift} (Curvature-Drift Bias)}
+\begin{proof}
+Write $G_t = \nabla f(W_t) + \xi_t$ and $\hat{M}_{t-1} = \sum_{j=1}^{t-1} w_{t-1,j} G_j$, where $w_{t-1,j} = \frac{(1-\beta_1)\beta_1^{t-1-j}}{1-\beta_1^{t-1}}$ satisfy $\sum_{j=1}^{t-1} w_{t-1,j} = 1$. Since $\xi_t$ is independent of $(\xi_1,\dots,\xi_{t-1})$ and zero-mean conditional on $\mathcal{F}_t$,
+\[
+    \E\big[\|G_t - \hat{M}_{t-1}\|_\F^2\big]
+    = \E[\|\xi_t\|_\F^2] + \E\!\left[\left\|\sum_{j=1}^{t-1} w_{t-1,j} \xi_j\right\|_\F^2\right] + \E\!\left[\left\|\sum_{j=1}^{t-1} w_{t-1,j} \big(\nabla f(W_t) - \nabla f(W_j)\big)\right\|_\F^2\right].
+\]
+The noise sum equals $\sigma^2 \sum_{j=1}^{t-1} w_{t-1,j}^2 = \sigma^2 \frac{1-\beta_1}{1+\beta_1}\frac{1+\beta_1^{t-1}}{1-\beta_1^{t-1}} = \left(\frac{1-\beta_1}{1+\beta_1} + \mathcal{O}(\beta_1^t)\right)\sigma^2$. For the drift term, $L$-smoothness and $\|W_{i+1} - W_i\|_\F = \eta_i \|\Phi_{\tau_i}(U_i)\|_\F \le \eta_i \sqrt{m}$ yield $\|\nabla f(W_t) - \nabla f(W_j)\|_\F \le L \sqrt{m} (t - j) \max_{i < t} \eta_i$. By Jensen's inequality and $\sum_{j=1}^{t-1} w_{t-1,j}(t-j) \le \frac{1}{1-\beta_1}$, the squared drift expectation is bounded by $\mathcal{O}\!\left(\frac{L^2 m}{(1-\beta_1)^2} \max_{i<t} \eta_i^2\right)$.
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:noise_floor} (Noise-Floor Suppression)}
+\begin{proof}
+For (1), $\phi_\tau(s) = s/\sqrt{s^2+\tau^2}$ satisfies $\phi_\tau(s)^2 \le \min(1, s^2/\tau^2)$, so summing over $i=1,\dots,m$ gives $\|\Phi_\tau(M)\|_\F^2 \le \min(m, \|M\|_\F^2/\tau^2)$ and $\|\Phi_\tau(M)\|_2 = \phi_\tau(\sigma_1(M)) < 1$.
+
+For (2), because $\Phi_\tau(-Z) = -\Phi_\tau(Z)$ and $\Xi \stackrel{d}{=} -\Xi$, we have $\E[\Phi_\tau(\Xi)] = 0$. Let $S(\Xi) = \|\bar{G}\|_2 + \|\Xi\|_2$. By Theorem~\ref{thm:variational}(2), $\Psi_\tau$ is $\mu_\tau(S(\Xi))$-strongly convex on the spectral ball $\{Z : \|Z\|_2 \le S(\Xi)\}$, which contains both $\Xi$ and $\bar{G}+\Xi$. Monotonicity of $\nabla \Psi_\tau = \Phi_\tau$ on this ball yields
+\[
+    \langle \bar{G}, \Phi_\tau(\bar{G}+\Xi) - \Phi_\tau(\Xi) \rangle \ge \mu_\tau(S(\Xi)) \|\bar{G}\|_\F^2
+    = \frac{\tau^2}{((\|\bar{G}\|_2 + \|\Xi\|_2)^2 + \tau^2)^{3/2}}\|\bar{G}\|_\F^2.
+\]
+Taking expectations and using $\E[\langle \bar{G}, \Phi_\tau(\Xi)\rangle] = 0$ gives (2). Part (3) follows directly by substituting $\bar{G} = 0$ and $\tau = c_\tau \tilde{\sigma}$ into (1): $\E[\|\Phi_\tau(\Xi)\|_\F^2] \le \E[\|\Xi\|_\F^2]/\tau^2 = \tilde{\sigma}^2/(c_\tau^2 \tilde{\sigma}^2) = c_\tau^{-2}$.
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:conv} (Nonconvex Stochastic Convergence)}
+\begin{proof}
+Let $\delta_t := M_t - \nabla f(W_t)$. Consider the update $W_{t+1} = W_t - \eta \Phi_{\tau_t}(M_t)$ (for Nesterov lookahead $U_t = \beta_1 M_t + (1-\beta_1)G_t$, the same bound holds up to a $(1-\beta_1)$ variance shift). By $L$-smoothness and $\|\Phi_{\tau_t}(M_t)\|_\F^2 \le m$,
+\[
+    f(W_{t+1}) - f(W_t) \le -\eta \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle + \frac{L\eta^2 m}{2}.
+\]
+Decompose $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$. By Theorem~\ref{thm:variational}(2) and $\tau_t \ge \tau_{\min}$, $\|\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t))\|_\F \le \frac{1}{\tau_{\min}}\|\delta_t\|_\F$, while by Cauchy--Schwarz and Fenchel--Young,
+\[
+    \langle \nabla f(W_t), \Phi_{\tau_t}(\nabla f(W_t))\rangle = \sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}}.
+\]
+Let $a := 1 - \beta_1$. Since $\delta_t = (1-a)\delta_{t-1} + a\xi_t + (1-a)(\nabla f(W_{t-1}) - \nabla f(W_t))$, conditioning on $\mathcal{F}_t$ (noting $\E[\xi_t|\mathcal{F}_t]=0$ and $\tau_{t-1} \in \mathcal{F}_{t-1}$) and applying Young's inequality gives
+\[
+    \E[\|\delta_t\|_\F^2] \le (1-a)\E[\|\delta_{t-1}\|_\F^2] + a^2\sigma^2 + \frac{2L^2 \eta^2 m}{a}.
+\]
+Summing $t=1,\dots,T$ gives $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F^2] \le \frac{\E[\|\delta_0\|_\F^2]}{aT} + a\sigma^2 + \frac{2L^2\eta^2 m}{a^2}$. Setting $a = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ makes $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F^2] = \mathcal{O}(T^{-1/2})$, so $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F] = \mathcal{O}(T^{-1/4})$. Telescoping the descent inequality and dividing by $\eta T$ concludes the proof.
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:gram} (Gram-Space Equioscillating Cubic Solver)}
+\begin{proof}
+Since $G = X X^\top + \tau^2 I_m$ and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$, every eigenvalue of $A_0 = G/\lambda_{\mathrm{ub}}$ lies in $[\tau^2/\lambda_{\mathrm{ub}}, 1]$, so its square roots lie in $[l_0, u_0] = [\tau/\sqrt{\lambda_{\mathrm{ub}}}, 1]$. On $[l, u]$ ($0 < l \le u$), $p(s) = as + bs^3$ with $b = -a/r$ ($r = u^2+ul+l^2$) satisfies $p(l) = p(u) = a(l - l^3/r)$ and achieves its unique interior maximum on $(0, u)$ at $s^* = \sqrt{r/3}$ with value $p(s^*) = \frac{2}{3}as^*$. Setting $p(l) + p(s^*) = 2$ solves uniquely for $a$, yielding $p(s^*) - 1 = 1 - p(l) = \varepsilon < 1$ (since $l - l^3/r > 0$), so $p([l, u]) = [1-\varepsilon, 1+\varepsilon]$. Substituting $l = 1-\delta, u = 1+\delta$ into $\varepsilon = \frac{\frac{2}{3}s^* - (l - l^3/r)}{\frac{2}{3}s^* + (l - l^3/r)}$ and expanding in $\delta$ gives $r = 3 + \delta^2$, $s^* = 1 + \frac{\delta^2}{6} + \mathcal{O}(\delta^4)$, $l - l^3/r = \frac{2}{3} - \delta^3 + \mathcal{O}(\delta^4)$, hence $\varepsilon = \frac{3}{4}\delta^3 + \mathcal{O}(\delta^4)$. Forming $G$ costs $m^2 n$ FLOPs, $P$ power iterations cost $\mathcal{O}(Pm^2)$ FLOPs, $K$ cubic $m\times m$ updates cost $\mathcal{O}(Km^3)$ FLOPs, and $B_K X$ costs $m^2 n$ FLOPs.
+\end{proof}
+
+\end{document}

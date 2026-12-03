@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wiener-muon"
+version = "1.0.0"
+description = "Online Noise-Adaptive Tikhonov Polar Optimization without SVD"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+  { name = "Nguyễn Duy Vương", email = "sarsvankelsion@gmail.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.1",
+  "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = [
+  "scipy>=1.11",
+  "sympy>=1.12",
+  "requests>=2.31",
+  "pytest>=7.4",
+]
+
+[tool.setuptools.packages.find]
+include = ["wiener_muon*"]

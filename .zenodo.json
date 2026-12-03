@@ -1,0 +1,20 @@
+{
+  "title": "Wiener-Muon: Online Noise-Adaptive Tikhonov Polar Optimization without Singular Value Decomposition",
+  "upload_type": "software",
+  "description": "Official research implementation and LaTeX manuscript for Wiener-Muon, an online noise-adaptive Tikhonov-polar matrix optimizer with an SVD-free m x m Gram equioscillating cubic solver.",
+  "creators": [
+    {
+      "name": "Nguyễn, Duy Vương",
+      "affiliation": "Independent Researcher"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "stochastic optimization",
+    "Muon optimizer",
+    "Tikhonov regularization",
+    "Newton-Schulz",
+    "deep learning",
+    "matrix preconditioning"
+  ]
+}
