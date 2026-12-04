@@ -55,6 +55,8 @@ class WienerMuon(Optimizer):
         weight_decay: float = 0.0,
         ns_steps: int = 10,
         ns_tol: float = 1e-4,
+        tau_min: float = 1e-6,
+        tau_max: float = 1e2,
         rms_scale: bool = False,
         adam_lr: float | None = None,
         adam_betas: tuple[float, float] = (0.9, 0.999),
@@ -62,6 +64,8 @@ class WienerMuon(Optimizer):
     ):
         if scale_mode not in ("mp", "frob"):
             raise ValueError(f"Unsupported scale_mode={scale_mode!r}; expected 'mp' or 'frob'.")
+        if not (0.0 < tau_min <= tau_max):
+            raise ValueError(f"Expected 0 < tau_min <= tau_max, got ({tau_min}, {tau_max}).")
         defaults = dict(
             lr=lr,
             momentum=momentum,
@@ -72,6 +76,8 @@ class WienerMuon(Optimizer):
             weight_decay=weight_decay,
             ns_steps=ns_steps,
             ns_tol=ns_tol,
+            tau_min=tau_min,
+            tau_max=tau_max,
             rms_scale=rms_scale,
             adam_lr=lr if adam_lr is None else adam_lr,
             adam_betas=adam_betas,
@@ -96,6 +102,8 @@ class WienerMuon(Optimizer):
             wd = group["weight_decay"]
             ns_steps = group["ns_steps"]
             ns_tol = group["ns_tol"]
+            tau_min = group["tau_min"]
+            tau_max = group["tau_max"]
             rms_scale = group["rms_scale"]
 
             for p in group["params"]:
@@ -136,6 +144,7 @@ class WienerMuon(Optimizer):
                         tau = c_tau * math.sqrt(mom_var) * (1.0 / math.sqrt(m_dim) + 1.0 / math.sqrt(n_dim))
                     else:
                         tau = c_tau * math.sqrt(mom_var)
+                    tau = min(max(tau, tau_min), tau_max)
                 else:
                     tau = 0.0
 

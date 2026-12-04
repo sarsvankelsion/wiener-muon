@@ -39,7 +39,7 @@ Song Lo Secondary School\\
 \begin{abstract}
 Matrix-orthogonalized optimizers such as \textbf{Muon} accelerate deep neural network training by replacing the momentum matrix $M_t \in \R^{m \times n}$ with its polar factor $\msign(M_t) = U V^\top$, flattening the singular spectrum. However, recent theoretical analyses (\cite{xie2026noise}) show that exact or fixed-polynomial polar orthogonalization amplifies stochastic noise in low signal-to-noise (SNR) singular modes and near optima, inducing a stationary excess risk floor that scales linearly with matrix dimension $m$. Recent spectral-reshaping remedies such as Soft-Musec (\cite{liu2026musec}) and Soren (\cite{phi2026soren}) rely on static, manually tuned thresholds that vary by orders of magnitude across noise regimes and network layers.
 
-We propose \textbf{Wiener-Muon}, an online noise-adaptive matrix optimizer that applies the Tikhonov-regularized polar map $\Phi_{\tau_t}(M_t) = (M_t M_t^\top + \tau_t^2 I_m)^{-1/2} M_t$, where the damping scale $\tau_t$ is estimated online at zero extra backward-pass cost from a bias-corrected gradient innovation variance tracker. We prove four core results: (1) \emph{Variational Equivalence and Smoothness}, showing that $\Phi_\tau(M)$ is the exact Fr\'echet gradient of the $C^\infty$ augmented nuclear potential $\Psi_\tau(M) = \|[M\;\;\tau I_m]\|_* - m\tau$, is $1/\tau$-Lipschitz globally, and is strongly convex on bounded spectral balls with an explicit Fenchel dual; (2) \emph{Noise-Floor Elimination}, proving that $\Phi_\tau$ reduces stationary noise step energy from $m$ to $\mathcal{O}(1)$ under Frobenius noise scaling while preserving positive descent alignment; (3) \emph{Nonconvex Stochastic Convergence}, establishing $\mathcal{O}(T^{-1/4})$ convergence in smooth nonconvex stochastic optimization; and (4) \emph{SVD-Free Gram Minimax Iteration}, computing $\Phi_\tau(M)$ via closed-form equioscillating cubic iterations purely in $m \times m$ Gram space ($m = \min(\text{rows},\text{cols})$) with certified Krylov-Gershgorin upper bounds, cutting arithmetic cost from $10m^2 n + 5m^3$ to $2m^2 n + \mathcal{O}(Km^3)$ FLOPs. Experiments across ill-conditioned matrix regression, stationary floor scaling, Deep SwiGLU networks, TinyShakespeare Causal Transformers, and \texttt{bfloat16} rectangular matrices confirm our theory: Wiener-Muon achieves $2.37\times 10^{-3}$ \texttt{bfloat16} relative error, $2.77\times$--$3.68\times$ wall-clock speedup on $128\times 2048$ and $256\times 2048$ matrices, up to $5.7\times$ lower stationary floor at $64 \times 128$, and outperforms AdamW across all tested deep networks while matching or surpassing tuned Muon in noisy and ill-conditioned regimes without per-task threshold tuning.
+We propose \textbf{Wiener-Muon}, an online noise-adaptive matrix optimizer that applies the Tikhonov-regularized polar map $\Phi_{\tau_t}(M_t) = (M_t M_t^\top + \tau_t^2 I_m)^{-1/2} M_t$, where the damping scale $\tau_t$ is estimated online at zero extra backward-pass cost from a bias-corrected gradient innovation variance tracker. We prove four core results: (1) \emph{Variational Equivalence and Smoothness}, showing that $\Phi_\tau(M)$ is the exact Fr\'echet gradient of the $C^\infty$ augmented nuclear potential $\Psi_\tau(M) = \|[M\;\;\tau I_m]\|_* - m\tau$, that $\Phi_\tau$ is $1/\tau$-Lipschitz globally, and that $\Psi_\tau$ is strongly convex on bounded spectral balls with an explicit Fenchel dual; (2) \emph{Noise-Floor Elimination}, proving that $\Phi_\tau$ reduces stationary noise step energy from $m$ to $\mathcal{O}(1)$ under Frobenius noise scaling while preserving positive descent alignment; (3) \emph{Nonconvex Stochastic Convergence}, establishing $\mathcal{O}(T^{-1/4})$ convergence in smooth nonconvex stochastic optimization; and (4) \emph{SVD-Free Gram Minimax Iteration}, computing $\Phi_\tau(M)$ via closed-form equioscillating cubic iterations purely in $m \times m$ Gram space ($m = \min(\text{rows},\text{cols})$) with certified Krylov-Gershgorin upper bounds, cutting arithmetic cost from $20m^2 n + 10m^3$ to $4m^2 n + 6Km^3 + \mathcal{O}(Pm^2)$ FLOPs ($5\times$ reduction in the dominant $m^2 n$ term for rectangular matrices). Experiments across ill-conditioned matrix regression, stationary floor scaling, Deep SwiGLU networks, TinyShakespeare Causal Transformers, and \texttt{bfloat16} rectangular matrices confirm our theory: Wiener-Muon achieves $2.37\times 10^{-3}$ \texttt{bfloat16} relative error, $2.77\times$--$3.68\times$ wall-clock speedup on $128\times 2048$ and $256\times 2048$ matrices, up to $5.7\times$ lower stationary floor at $64 \times 128$, and outperforms AdamW across all tested deep networks while matching or surpassing tuned Muon in noisy and ill-conditioned regimes without per-task threshold tuning.
 \end{abstract}
 
 \section{Introduction}
@@ -57,7 +57,7 @@ Concurrent methods address spectral flattening through fixed spectral clipping (
 \begin{itemize}
     \item \textbf{Noise-Adaptive Tikhonov Polar Map (Section~\ref{sec:method}):} We replace $\msign(M_t)$ with $\Phi_{\tau_t}(M_t) = (M_t M_t^\top + \tau_t^2 I_m)^{-1/2} M_t$, estimating $\tau_t$ online from a bias-corrected innovation variance tracker $\hat{v}_t$ of $G_t - M_{t-1}/(1-\beta_1^{t-1})$ with zero extra gradient evaluations and $\mathcal{O}(1)$ scalar memory per layer.
     \item \textbf{Exact Variational, Duality, and Convergence Theory (Section~\ref{sec:theory}):} We prove that $\Phi_\tau$ is the gradient of the $C^\infty$ strictly convex augmented nuclear potential $\Psi_\tau(M) = \|[M\;\;\tau I_m]\|_* - m\tau$, derive its exact closed-form Fenchel dual, bound its stationary noise covariance to $\mathcal{O}(1)$ (independent of $m$), and establish $\mathcal{O}(T^{-1/4})$ stochastic nonconvex convergence.
-    \item \textbf{SVD-Free Gram Equioscillating Cubic Solver (Section~\ref{sec:solver}):} Using the equivalence $\Phi_\tau(M) = (M M^\top + \tau^2 I_m)^{-1/2} M$, we run closed-form minimax odd-cubic iterations solely in $m \times m$ Gram space after a single $m^2 n$ Gram product, using a certified Krylov--Gershgorin spectral upper bound to prevent sign-flip instability and achieve up to $5\times$ FLOP savings ($2.77\times$--$3.68\times$ wall-clock speedup on $256\times 2048$ and $128\times 2048$ matrices) with $\sim 2.37\times 10^{-3}$ error in \texttt{bfloat16}.
+    \item \textbf{SVD-Free Gram Equioscillating Cubic Solver (Section~\ref{sec:solver}):} Using the equivalence $\Phi_\tau(M) = (M M^\top + \tau^2 I_m)^{-1/2} M$, we run closed-form minimax odd-cubic iterations solely in $m \times m$ Gram space after a single $2m^2 n$-FLOP Gram product, using a certified Krylov--Gershgorin spectral upper bound to prevent sign-flip instability and achieve $5\times$ reduction in the $m^2 n$ term ($2.77\times$--$3.68\times$ wall-clock speedup on $256\times 2048$ and $128\times 2048$ matrices) with $\sim 2.37\times 10^{-3}$ error in \texttt{bfloat16}.
 \end{itemize}
 
 \section{Related Work}
@@ -79,10 +79,10 @@ Xie \cite{xie2026noise} proved that polar orthogonalization elevates the station
 \toprule
 Method & Spectral Map & Adaptive $\tau_t$ & Stationary Energy & Rectangular Cost \\
 \midrule
-Muon \cite{peng2026practical,wang2026practical} & $\sigma_i \mapsto 1$ & None & $\Theta(m)$ & $10m^2 n + 5m^3$ \\
+Muon \cite{peng2026practical,wang2026practical} & $\sigma_i \mapsto 1$ & None & $\Theta(m)$ & $20m^2 n + 10m^3$ \\
 Soft-Musec \cite{liu2026musec} & Saturation (fixed $\gamma$) & Manual $\gamma$ & Depends on $\gamma$ & Coupled NS \\
 Soren \cite{phi2026soren} & Sigmoid (fixed shape) & Manual shape & Depends on slope & Soft NS \\
-\textbf{Wiener-Muon (Ours)} & $\sigma_i / \sqrt{\sigma_i^2 + \tau_t^2}$ & \textbf{Online (zero extra grad)} & $\mathbf{\mathcal{O}(1)}$ (Frob) & $\mathbf{2m^2 n + \mathcal{O}(Km^3)}$ \\
+\textbf{Wiener-Muon (Ours)} & $\sigma_i / \sqrt{\sigma_i^2 + \tau_t^2}$ & \textbf{Online (zero extra grad)} & $\mathbf{\mathcal{O}(1)}$ (Frob) & $\mathbf{4m^2 n + 6Km^3}$ \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -121,15 +121,15 @@ Using Nesterov lookahead $U_t = \beta_1 M_t + (1 - \beta_1) G_t$ (where $M_t = \
 \caption{Wiener-Muon (2D Matrix Parameter $W \in \R^{m \times n}$, $m \le n$)}
 \label{alg:wiener_muon}
 \begin{algorithmic}[1]
-\Require Learning rates $\{\eta_t\}$, $\beta_1 \in [0,1)$, $\beta_2 \in [0,1)$, multiplier $c_\tau > 0$, tolerance $\mathrm{tol}=10^{-4}$
+\Require Learning rates $\{\eta_t\}$, $\beta_1 \in [0,1)$, $\beta_2 \in [0,1)$, multiplier $c_\tau > 0$, bounds $0 < \tau_{\min} \le \tau_{\max}$, tolerance $\mathrm{tol}=10^{-4}$
 \State Initialize $M_0 \gets 0 \in \R^{m \times n}$, $v_0 \gets 0$
 \For{$t = 1, \dots, T$}
     \State Observe stochastic gradient $G_t \in \R^{m \times n}$
     \If{$t \ge 3$}
         \State $\hat{v}_{t-1} \gets v_{t-1} / (1 - \beta_2^{t-2})$, \quad $\hat{s}_{\mathrm{mom},t} \gets \sqrt{\frac{1-\beta_1}{2}\hat{v}_{t-1}}$
-        \State $\tau_t \gets c_\tau \hat{s}_{\mathrm{mom},t}\left(\frac{1}{\sqrt{m}} + \frac{1}{\sqrt{n}}\right)$ \Comment{MP scale (or $c_\tau \hat{s}_{\mathrm{mom},t}$ for Frob; $\mathcal{F}_t$-measurable)}
+        \State $\tau_t \gets \mathrm{clip}\!\left(c_\tau \hat{s}_{\mathrm{mom},t}\left(\frac{1}{\sqrt{m}} + \frac{1}{\sqrt{n}}\right),\; \tau_{\min},\; \tau_{\max}\right)$ \Comment{MP scale (or $c_\tau \hat{s}_{\mathrm{mom},t}$ for Frob; $\mathcal{F}_t$-measurable)}
     \Else
-        \State $\tau_t \gets 0$
+        \State $\tau_t \gets 0$ \Comment{Warm-up polar step via Newton--Schulz}
     \EndIf
     \If{$t \ge 2$}
         \State $\hat{M}_{t-1} \gets M_{t-1} / (1 - \beta_1^{t-1})$, \quad $v_t \gets \beta_2 v_{t-1} + (1 - \beta_2)\|G_t - \hat{M}_{t-1}\|_\F^2$
@@ -144,7 +144,7 @@ Using Nesterov lookahead $U_t = \beta_1 M_t + (1 - \beta_1) G_t$ (where $M_t = \
 \section{SVD-Free Gram Equioscillating Cubic Solver}
 \label{sec:solver}
 
-Evaluating $\Phi_\tau(X) = (X X^\top + \tau^2 I_m)^{-1/2} X$ directly via SVD costs $\mathcal{O}(m^2 n)$ with poor GPU/CPU vectorization, while running standard 5-step quintic NS on the augmented matrix $[X\;\;\tau I_m] \in \R^{m \times (n+m)}$ requires $10 m^2(n+m) + 5m^3$ FLOPs. Instead, we observe that $G = X X^\top + \tau^2 I_m \in \R^{m \times m}$ only needs to be formed \emph{once} ($m^2 n$ FLOPs), after which all iterations compute $B_K \approx G^{-1/2}$ purely in $m \times m$ space, followed by a single $B_K X$ multiplication ($m^2 n$ FLOPs).
+Following the standard convention where one multiply--accumulate counts as $2$ FLOPs (so an $(m\times k)\cdot(k\times p)$ product costs $2mkp$ FLOPs), evaluating $\Phi_\tau(X) = (X X^\top + \tau^2 I_m)^{-1/2} X$ directly via SVD costs $\mathcal{O}(m^2 n)$ with poor GPU/CPU vectorization, while running standard 5-step quintic NS on $X$ costs $20m^2 n + 10m^3$ FLOPs (and $20 m^2(n+m) + 10m^3$ FLOPs on the augmented matrix $[X\;\;\tau I_m] \in \R^{m \times (n+m)}$). Instead, we observe that $G = X X^\top + \tau^2 I_m \in \R^{m \times m}$ only needs to be formed \emph{once} ($2m^2 n$ FLOPs), after which each of the $K$ cubic iterations performs three $m \times m$ products ($P_k B_k$, $P_k^2$, and $P_k^2 A_k$, totaling $6K m^3$ FLOPs) purely in $m \times m$ space, followed by a single $B_K X$ multiplication ($2m^2 n$ FLOPs). Total cost is therefore $4m^2 n + 6Km^3 + \mathcal{O}(Pm^2)$ FLOPs, strictly improving upon $20m^2 n + 10m^3$ whenever $n/m > (6K - 10)/16$ (e.g., $n > 2.375m$ for $K=8$, typical of attention/MLP projections; for near-square matrices $n \le 2.375m$, direct $m \times n$ iteration can be used).
 
 \paragraph{Certified Krylov--Gershgorin Spectral Upper Bound.}
 Polynomial approximations of $s \mapsto 1$ on $[l_0, u_0]$ become unstable (causing singular-value sign flips) if any eigenvalue of $A = G/\lambda_{\mathrm{ub}}$ exceeds $u_0 = 1$. To guarantee $\lambda_{\max}(G) \le \lambda_{\mathrm{ub}}$ in $\mathcal{O}(m^2)$ time, we run $P=10$ power iterations starting from the maximum-norm row of $G$, compute the Rayleigh quotient $\theta = v^\top G v$ and residual $r = \|Gv - \theta v\|_2$, and set
@@ -194,19 +194,19 @@ Let $M = \bar{G} + \Xi$ with deterministic $\bar{G}$ and symmetric zero-mean noi
 
 \begin{theorem}[Nonconvex Stochastic Convergence]
 \label{thm:conv}
-Assume $f$ is $L$-smooth and lower-bounded by $f^*$, $\E[\xi_t|\mathcal{F}_t]=0$, $\E[\|\xi_t\|_\F^2|\mathcal{F}_t]\le \sigma^2$, and $\tau_t \in [\tau_{\min}, \tau_{\max}]$ with $0 < \tau_{\min} \le \tau_{\max} < \infty$. Setting $1 - \beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ in Wiener-Muon (without Nesterov or with Nesterov lookahead), we obtain
+Assume $f$ is $L$-smooth and lower-bounded by $f^*$, $\E[\xi_t|\mathcal{F}_t]=0$, $\E[\|\xi_t\|_\F^2|\mathcal{F}_t]\le \sigma^2$, warm-up steps use bounded polar updates $\|\Delta_t\|_\F \le \sqrt{m}$ ($t \in \{1, 2\}$), and for $t \ge 3$, $\tau_t \in [\tau_{\min}, \tau_{\max}]$ with $0 < \tau_{\min} \le \tau_{\max} < \infty$. Setting $1 - \beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ in Wiener-Muon ($T \ge 3$), we obtain
 \[
-    \frac{1}{T}\sum_{t=1}^T \E\!\left[\sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}}\right] = \mathcal{O}\!\left(T^{-1/4}\right),
+    \frac{1}{T-2}\sum_{t=3}^T \E\!\left[\sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}}\right] = \mathcal{O}\!\left(T^{-1/4}\right),
 \]
-and when $\tau_t = \Theta(1)$ with bounded iterates/gradients, $\frac{1}{T}\sum_{t=1}^T \E[\|\nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/4})$.
+and when $\tau_t = \Theta(1)$ ($t \ge 3$) with bounded iterates/gradients, $\frac{1}{T-2}\sum_{t=3}^T \E[\|\nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/4})$.
 \end{theorem}
 
 \begin{proof}[Proof Sketch]
-By $L$-smoothness, $f(W_{t+1}) - f(W_t) \le -\eta \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle + \frac{L\eta^2}{2}\|\Phi_{\tau_t}(M_t)\|_\F^2$. Splitting $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$ and applying Theorem~\ref{thm:variational}(2) gives
+By $L$-smoothness and $\|\Delta_t\|_\F \le \sqrt{m}$ for $t \in \{1,2\}$, the two warm-up steps shift the objective by at most $\E[f(W_3) - f(W_1)] \le 2\eta\sqrt{m}\max_{j\le 2}\E[\|\nabla f(W_j)\|_\F] + L\eta^2 m = \mathcal{O}(T^{-3/4})$, contributing only $\mathcal{O}(T^{-1})$ after dividing by $\eta T$. For $t \ge 3$, splitting $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$ and applying Theorem~\ref{thm:variational}(2) with $\tau_t \ge \tau_{\min} > 0$ gives
 \[
     \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle \ge \sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}} - \|\nabla f(W_t)\|_\F \min\!\left(2\sqrt{m},\; \frac{\|M_t - \nabla f(W_t)\|_\F}{\tau_{\min}}\right).
 \]
-Standard momentum error recursion with $1-\beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ yields $\frac{1}{T}\sum_{t=1}^T \E[\|M_t - \nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/2}\sigma^2 + L^2\eta^2 m / (1-\beta_1)^2) = \mathcal{O}(T^{-1/2})$, and combining with $\frac{L\eta^2}{2}m = \mathcal{O}(T^{-3/2})$ yields the $\mathcal{O}(T^{-1/4})$ average stationarity bound. Full proofs of Theorems~\ref{thm:variational}--\ref{thm:gram} and Proposition~\ref{prop:drift} are provided in Appendix~\ref{app:proofs}.
+Standard momentum error recursion with $1-\beta_1 = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ yields $\frac{1}{T}\sum_{t=3}^T \E[\|M_t - \nabla f(W_t)\|_\F^2] = \mathcal{O}(T^{-1/2}\sigma^2 + L^2\eta^2 m / (1-\beta_1)^2) = \mathcal{O}(T^{-1/2})$, and combining with $\frac{L\eta^2}{2}m = \mathcal{O}(T^{-3/2})$ yields the $\mathcal{O}(T^{-1/4})$ average stationarity bound. Full proofs of Theorems~\ref{thm:variational}--\ref{thm:gram} and Proposition~\ref{prop:drift} are provided in Appendix~\ref{app:proofs}.
 \end{proof}
 
 \begin{remark}[Role of $\mathcal{F}_t$-Measurability and Minimax Rate]
@@ -215,7 +215,7 @@ Using the lagged variance $\hat{v}_{t-1}$ ensures $\tau_t \in \mathcal{F}_t$ (co
 
 \begin{theorem}[Convergence of Gram-Space Equioscillating Cubic Iteration]
 \label{thm:gram}
-Let $G = X X^\top + \tau^2 I_m$ ($X \in \R^{m \times n}, m \le n$) and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$. Then all singular values of $(G/\lambda_{\mathrm{ub}})^{1/2}$ lie in $[l_0, 1]$ with $l_0 = \tau/\sqrt{\lambda_{\mathrm{ub}}} > 0$. Each closed-form step $p_k(s) = a_k s + b_k s^3$ maps $[l_k, u_k]$ into $[1-\varepsilon_k, 1+\varepsilon_k]$ with $\varepsilon_k < 1$ and cubic local convergence $\varepsilon_k = \frac{3}{4}\delta_k^3 + \mathcal{O}(\delta_k^4)$ for $l_k = 1-\delta_k, u_k = 1+\delta_k$, using $2m^2 n + \mathcal{O}(K m^3)$ total FLOPs.
+Let $G = X X^\top + \tau^2 I_m$ ($X \in \R^{m \times n}, m \le n$) and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$. Then all singular values of $(G/\lambda_{\mathrm{ub}})^{1/2}$ lie in $[l_0, 1]$ with $l_0 = \tau/\sqrt{\lambda_{\mathrm{ub}}} > 0$. Each closed-form step $p_k(s) = a_k s + b_k s^3$ maps $[l_k, u_k]$ into $[1-\varepsilon_k, 1+\varepsilon_k]$ with $\varepsilon_k < 1$ and cubic local convergence $\varepsilon_k = \frac{3}{4}\delta_k^3 + \mathcal{O}(\delta_k^4)$ for $l_k = 1-\delta_k, u_k = 1+\delta_k$, using $4m^2 n + 6K m^3 + \mathcal{O}(P m^2)$ total FLOPs.
 \end{theorem}
 
 \section{Experiments}
@@ -498,24 +498,28 @@ Taking expectations and using $\E[\langle \bar{G}, \Phi_\tau(\Xi)\rangle] = 0$ g
 
 \subsection{Proof of Theorem~\ref{thm:conv} (Nonconvex Stochastic Convergence)}
 \begin{proof}
-Let $\delta_t := M_t - \nabla f(W_t)$. Consider the update $W_{t+1} = W_t - \eta \Phi_{\tau_t}(M_t)$ (for Nesterov lookahead $U_t = \beta_1 M_t + (1-\beta_1)G_t$, the same bound holds up to a $(1-\beta_1)$ variance shift). By $L$-smoothness and $\|\Phi_{\tau_t}(M_t)\|_\F^2 \le m$,
+Let $\delta_t := M_t - \nabla f(W_t)$. For the two warm-up steps $t \in \{1, 2\}$ where $\tau_t = 0$, the normalized polar update satisfies $\|\Delta_t\|_\F \le \sqrt{m}$, so $L$-smoothness gives
+\[
+    \E[f(W_3) - f(W_1)] \le \eta \sum_{t=1}^2 \E[\|\nabla f(W_t)\|_\F]\sqrt{m} + L\eta^2 m = \mathcal{O}(T^{-3/4}).
+\]
+For $t \ge 3$, consider the update $W_{t+1} = W_t - \eta \Phi_{\tau_t}(M_t)$ (for Nesterov lookahead $U_t = \beta_1 M_t + (1-\beta_1)G_t$, the same bound holds up to a $(1-\beta_1)$ variance shift). By $L$-smoothness and $\|\Phi_{\tau_t}(M_t)\|_\F^2 \le m$,
 \[
     f(W_{t+1}) - f(W_t) \le -\eta \langle \nabla f(W_t), \Phi_{\tau_t}(M_t)\rangle + \frac{L\eta^2 m}{2}.
 \]
-Decompose $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$. By Theorem~\ref{thm:variational}(2) and $\tau_t \ge \tau_{\min}$, $\|\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t))\|_\F \le \frac{1}{\tau_{\min}}\|\delta_t\|_\F$, while by Cauchy--Schwarz and Fenchel--Young,
+Decompose $\Phi_{\tau_t}(M_t) = \Phi_{\tau_t}(\nabla f(W_t)) + (\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t)))$. Since $\tau_t \in [\tau_{\min}, \tau_{\max}]$ with $\tau_{\min} > 0$ for all $t \ge 3$, Theorem~\ref{thm:variational}(2) gives $\|\Phi_{\tau_t}(M_t) - \Phi_{\tau_t}(\nabla f(W_t))\|_\F \le \frac{1}{\tau_{\min}}\|\delta_t\|_\F$, while by Fenchel--Young,
 \[
     \langle \nabla f(W_t), \Phi_{\tau_t}(\nabla f(W_t))\rangle = \sum_{i=1}^m \frac{\sigma_i(\nabla f(W_t))^2}{\sqrt{\sigma_i(\nabla f(W_t))^2 + \tau_t^2}}.
 \]
-Let $a := 1 - \beta_1$. Since $\delta_t = (1-a)\delta_{t-1} + a\xi_t + (1-a)(\nabla f(W_{t-1}) - \nabla f(W_t))$, conditioning on $\mathcal{F}_t$ (noting $\E[\xi_t|\mathcal{F}_t]=0$ and $\tau_{t-1} \in \mathcal{F}_{t-1}$) and applying Young's inequality gives
+Let $a := 1 - \beta_1$. Since $\delta_t = (1-a)\delta_{t-1} + a\xi_t + (1-a)(\nabla f(W_{t-1}) - \nabla f(W_t))$, conditioning on $\mathcal{F}_t$ (noting $\E[\xi_t|\mathcal{F}_t]=0$ and $\tau_t \in \mathcal{F}_t$) and applying Young's inequality gives
 \[
     \E[\|\delta_t\|_\F^2] \le (1-a)\E[\|\delta_{t-1}\|_\F^2] + a^2\sigma^2 + \frac{2L^2 \eta^2 m}{a}.
 \]
-Summing $t=1,\dots,T$ gives $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F^2] \le \frac{\E[\|\delta_0\|_\F^2]}{aT} + a\sigma^2 + \frac{2L^2\eta^2 m}{a^2}$. Setting $a = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ makes $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F^2] = \mathcal{O}(T^{-1/2})$, so $\frac{1}{T}\sum_{t=1}^T \E[\|\delta_t\|_\F] = \mathcal{O}(T^{-1/4})$. Telescoping the descent inequality and dividing by $\eta T$ concludes the proof.
+Summing $t=1,\dots,T$ gives $\frac{1}{T}\sum_{t=3}^T \E[\|\delta_t\|_\F^2] \le \frac{\E[\|\delta_0\|_\F^2]}{aT} + a\sigma^2 + \frac{2L^2\eta^2 m}{a^2}$. Setting $a = \Theta(T^{-1/2})$ and $\eta = \Theta(T^{-3/4})$ makes $\frac{1}{T}\sum_{t=3}^T \E[\|\delta_t\|_\F^2] = \mathcal{O}(T^{-1/2})$, so $\frac{1}{T}\sum_{t=3}^T \E[\|\delta_t\|_\F] = \mathcal{O}(T^{-1/4})$. Telescoping the descent inequality over $t=3,\dots,T$, adding the $\mathcal{O}(T^{-3/4})$ warm-up bound, and dividing by $\eta(T-2)$ concludes the proof.
 \end{proof}
 
 \subsection{Proof of Theorem~\ref{thm:gram} (Gram-Space Equioscillating Cubic Solver)}
 \begin{proof}
-Since $G = X X^\top + \tau^2 I_m$ and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$, every eigenvalue of $A_0 = G/\lambda_{\mathrm{ub}}$ lies in $[\tau^2/\lambda_{\mathrm{ub}}, 1]$, so its square roots lie in $[l_0, u_0] = [\tau/\sqrt{\lambda_{\mathrm{ub}}}, 1]$. On $[l, u]$ ($0 < l \le u$), $p(s) = as + bs^3$ with $b = -a/r$ ($r = u^2+ul+l^2$) satisfies $p(l) = p(u) = a(l - l^3/r)$ and achieves its unique interior maximum on $(0, u)$ at $s^* = \sqrt{r/3}$ with value $p(s^*) = \frac{2}{3}as^*$. Setting $p(l) + p(s^*) = 2$ solves uniquely for $a$, yielding $p(s^*) - 1 = 1 - p(l) = \varepsilon < 1$ (since $l - l^3/r > 0$), so $p([l, u]) = [1-\varepsilon, 1+\varepsilon]$. Substituting $l = 1-\delta, u = 1+\delta$ into $\varepsilon = \frac{\frac{2}{3}s^* - (l - l^3/r)}{\frac{2}{3}s^* + (l - l^3/r)}$ and expanding in $\delta$ gives $r = 3 + \delta^2$, $s^* = 1 + \frac{\delta^2}{6} + \mathcal{O}(\delta^4)$, $l - l^3/r = \frac{2}{3} - \delta^3 + \mathcal{O}(\delta^4)$, hence $\varepsilon = \frac{3}{4}\delta^3 + \mathcal{O}(\delta^4)$. Forming $G$ costs $m^2 n$ FLOPs, $P$ power iterations cost $\mathcal{O}(Pm^2)$ FLOPs, $K$ cubic $m\times m$ updates cost $\mathcal{O}(Km^3)$ FLOPs, and $B_K X$ costs $m^2 n$ FLOPs.
+Since $G = X X^\top + \tau^2 I_m$ and $\lambda_{\mathrm{ub}} \ge \lambda_{\max}(G)$, every eigenvalue of $A_0 = G/\lambda_{\mathrm{ub}}$ lies in $[\tau^2/\lambda_{\mathrm{ub}}, 1]$, so its square roots lie in $[l_0, u_0] = [\tau/\sqrt{\lambda_{\mathrm{ub}}}, 1]$. On $[l, u]$ ($0 < l \le u$), $p(s) = as + bs^3$ with $b = -a/r$ ($r = u^2+ul+l^2$) satisfies $p(l) = p(u) = a(l - l^3/r)$ and achieves its unique interior maximum on $(0, u)$ at $s^* = \sqrt{r/3}$ with value $p(s^*) = \frac{2}{3}as^*$. Setting $p(l) + p(s^*) = 2$ solves uniquely for $a$, yielding $p(s^*) - 1 = 1 - p(l) = \varepsilon < 1$ (since $l - l^3/r > 0$), so $p([l, u]) = [1-\varepsilon, 1+\varepsilon]$. Substituting $l = 1-\delta, u = 1+\delta$ into $\varepsilon = \frac{\frac{2}{3}s^* - (l - l^3/r)}{\frac{2}{3}s^* + (l - l^3/r)}$ and expanding in $\delta$ gives $r = 3 + \delta^2$, $s^* = 1 + \frac{\delta^2}{6} + \mathcal{O}(\delta^4)$, $l - l^3/r = \frac{2}{3} - \delta^3 + \mathcal{O}(\delta^4)$, hence $\varepsilon = \frac{3}{4}\delta^3 + \mathcal{O}(\delta^4)$. Under the standard $2$-FLOP-per-MAC convention, forming $G = XX^\top + \tau^2 I_m$ costs $2m^2 n + m$ FLOPs, $P$ power iterations cost $\mathcal{O}(Pm^2)$ FLOPs, $K$ cubic $m\times m$ updates ($P_k B_k$, $P_k^2$, $P_k^2 A_k$) cost $6Km^3$ FLOPs, and $B_K X$ costs $2m^2 n$ FLOPs, yielding $4m^2 n + 6Km^3 + \mathcal{O}(Pm^2)$ total FLOPs.
 \end{proof}
 
 \end{document}

@@ -26,7 +26,7 @@ $$\Phi_{\tau_t}(M_t) = \left(M_t M_t^\top + \tau_t^2 I_m\right)^{-1/2} M_t,$$
 
 combining two core mechanisms:
 1. **Zero-Overhead Online Noise Estimation:** Estimates $\tau_t$ per layer from a lagged, $\mathcal{F}_t$-measurable bias-corrected gradient innovation variance tracker ($G_t - \hat{M}_{t-1}$) with zero extra backward passes and $\mathcal{O}(1)$ scalar state per layer.
-2. **SVD-Free $m \times m$ Gram Minimax Cubic Solver:** Computes $\Phi_{\tau_t}(U_t)$ via closed-form equioscillating odd-cubic iterations purely in $m \times m$ Gram space ($m = \min(\text{rows}, \text{cols})$) with certified Krylov–Gershgorin spectral upper bounds, cutting arithmetic cost from $10m^2 n + 5m^3$ to $2m^2 n + \mathcal{O}(Km^3)$ FLOPs.
+2. **SVD-Free $m \times m$ Gram Minimax Cubic Solver:** Computes $\Phi_{\tau_t}(U_t)$ via closed-form equioscillating odd-cubic iterations purely in $m \times m$ Gram space ($m = \min(\text{rows}, \text{cols})$) with certified Krylov–Gershgorin spectral upper bounds, reducing arithmetic cost from $20m^2 n + 10m^3$ to $4m^2 n + 6Km^3 + \mathcal{O}(Pm^2)$ FLOPs ($5\times$ reduction in the $m^2 n$ term for rectangular layers; $2.77\times$–$3.68\times$ wall-clock speedup on $256\times 2048$ and $128\times 2048$ matrices) at $\sim 2.37\times 10^{-3}$ `bfloat16` relative error.
 
 ---
 

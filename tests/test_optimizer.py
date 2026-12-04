@@ -16,6 +16,15 @@ def test_deterministic_zero_innovation():
     assert v_in < 1e-12, f"Expected ~0 innovation for constant grad, got {v_in}"
 
 
+def test_tau_bounds_validation():
+    w = torch.nn.Parameter(torch.randn(8, 16))
+    try:
+        WienerMuon([w], tau_min=0.0)
+        raise AssertionError("Expected ValueError for tau_min=0.0")
+    except ValueError:
+        pass
+
+
 def test_conv_bf16_mixed_group():
     torch.manual_seed(0)
     conv = torch.nn.Conv2d(8, 16, 3).bfloat16()
@@ -41,6 +50,7 @@ def test_tikhonov_polar_exactness():
 
 if __name__ == "__main__":
     test_deterministic_zero_innovation()
+    test_tau_bounds_validation()
     test_conv_bf16_mixed_group()
     test_tikhonov_polar_exactness()
     print("All WienerMuon unit tests PASSED.")
