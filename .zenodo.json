@@ -1,7 +1,7 @@
 {
   "title": "Wiener-Muon: An SVD-Free Polar Matrix Optimizer with Adaptive Tikhonov Regularization",
   "upload_type": "software",
-  "description": "Official PyTorch implementation, theoretical verification scripts, and LaTeX manuscript for Wiener-Muon (Preprint DOI: 10.5281/zenodo.24807291).",
+  "description": "Official PyTorch implementation, theoretical verification scripts, and LaTeX manuscript for Wiener-Muon (Preprint v2 DOI: 10.5281/zenodo.24818666; Concept DOI: 10.5281/zenodo.24807290).",
   "creators": [
     {
       "name": "Nguyen, Duy Vuong",
@@ -20,7 +20,12 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "10.5281/zenodo.24807291",
+      "identifier": "10.5281/zenodo.24818666",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.24807290",
       "relation": "isSupplementTo",
       "scheme": "doi"
     },

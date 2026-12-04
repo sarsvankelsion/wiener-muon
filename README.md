@@ -1,17 +1,17 @@
 # Wiener-Muon
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24807291.svg)](https://doi.org/10.5281/zenodo.24807291)
-[![Paper](https://img.shields.io/badge/Zenodo-Preprint%20PDF-blue.svg)](https://zenodo.org/records/24807291)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24807290.svg)](https://doi.org/10.5281/zenodo.24807290)
+[![Paper](https://img.shields.io/badge/Zenodo-Preprint%20v2%20PDF-blue.svg)](https://zenodo.org/records/24818666)
 [![CI](https://github.com/sarsvankelsion/wiener-muon/actions/workflows/ci.yml/badge.svg)](https://github.com/sarsvankelsion/wiener-muon/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
 Official PyTorch implementation, theoretical proofs, and reproducible benchmarks for:
 
-> **Wiener-Muon: An SVD-Free Polar Matrix Optimizer with Adaptive Tikhonov Regularization** *(Preprint)*  
+> **Wiener-Muon: An SVD-Free Polar Matrix Optimizer with Adaptive Tikhonov Regularization** *(Preprint v2)*  
 > **Author:** Nguyễn Duy Vương (Duy Vuong Nguyen), Song Lo Secondary School  
-> **Paper (Zenodo):** [https://zenodo.org/records/24807291](https://zenodo.org/records/24807291)  
-> **DOI:** [`10.5281/zenodo.24807291`](https://doi.org/10.5281/zenodo.24807291)  
+> **Paper (Zenodo v2):** [https://zenodo.org/records/24818666](https://zenodo.org/records/24818666)  
+> **DOI (Latest / All Versions):** [`10.5281/zenodo.24807290`](https://doi.org/10.5281/zenodo.24807290) · **v2 DOI:** [`10.5281/zenodo.24818666`](https://doi.org/10.5281/zenodo.24818666)  
 > **LaTeX Source:** [paper/main.tex](paper/main.tex)
 
 ---
@@ -141,12 +141,12 @@ If you use this codebase or reference the paper, please cite the Zenodo record:
   year         = {2026},
   month        = dec,
   publisher    = {Zenodo},
-  doi          = {10.5281/zenodo.24807291},
-  url          = {https://zenodo.org/records/24807291}
+  doi          = {10.5281/zenodo.24818666},
+  url          = {https://zenodo.org/records/24818666}
 }
 ```
 
 ## License
 
 - **Code:** [MIT License](LICENSE)
-- **Paper Preprint (`Wiener-Muon.pdf`):** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) via [Zenodo](https://zenodo.org/records/24807291)
+- **Paper Preprint (`Wiener-Muon-v2.pdf`):** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) via [Zenodo](https://zenodo.org/records/24818666)

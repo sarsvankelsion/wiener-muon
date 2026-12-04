@@ -4,9 +4,9 @@ title: "Wiener-Muon: Online Noise-Adaptive Tikhonov Polar Optimization without S
 type: software
 version: 1.0.0
 date-released: 2026-12-04
-doi: 10.5281/zenodo.24807291
+doi: 10.5281/zenodo.24818666
 license: MIT
-url: "https://zenodo.org/records/24807291"
+url: "https://zenodo.org/records/24818666"
 repository-code: "https://github.com/sarsvankelsion/wiener-muon"
 authors:
   - family-names: "Nguyễn"
@@ -30,6 +30,6 @@ preferred-citation:
       affiliation: "Song Lo Secondary School"
   year: 2026
   month: 12
-  doi: 10.5281/zenodo.24807291
-  url: "https://zenodo.org/records/24807291"
-  notes: "Preprint archived on Zenodo; source manuscript in paper/main.tex"
+  doi: 10.5281/zenodo.24818666
+  url: "https://zenodo.org/records/24818666"
+  notes: "Preprint v2 archived on Zenodo (Concept DOI: 10.5281/zenodo.24807290); source manuscript in paper/main.tex"

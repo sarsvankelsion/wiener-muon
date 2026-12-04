@@ -39,8 +39,8 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/sarsvankelsion/wiener-muon"
 Repository = "https://github.com/sarsvankelsion/wiener-muon"
-Paper = "https://doi.org/10.5281/zenodo.24807291"
-Zenodo = "https://zenodo.org/records/24807291"
+Paper = "https://doi.org/10.5281/zenodo.24818666"
+Zenodo = "https://zenodo.org/records/24818666"
 Issues = "https://github.com/sarsvankelsion/wiener-muon/issues"
 
 [project.optional-dependencies]
