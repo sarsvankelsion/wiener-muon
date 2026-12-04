@@ -1,19 +1,35 @@
 cff-version: 1.2.0
-message: "If you use this software or paper in your research, please cite it using the metadata below."
+message: "If you use Wiener-Muon or refer to the paper, please cite the Zenodo preprint below."
 title: "Wiener-Muon: Online Noise-Adaptive Tikhonov Polar Optimization without Singular Value Decomposition"
 type: software
 version: 1.0.0
-date-released: 2026-12-03
+date-released: 2026-12-04
+doi: 10.5281/zenodo.24807291
 license: MIT
+url: "https://zenodo.org/records/24807291"
 repository-code: "https://github.com/sarsvankelsion/wiener-muon"
 authors:
   - family-names: "Nguyễn"
     given-names: "Duy Vương"
+    affiliation: "Song Lo Secondary School"
     email: "sarsvankelsion@gmail.com"
 keywords:
+  - wiener-muon
   - stochastic-optimization
   - muon-optimizer
   - matrix-preconditioning
   - tikhonov-regularization
   - newton-schulz
   - deep-learning
+preferred-citation:
+  type: article
+  title: "Wiener-Muon: An SVD-Free Polar Matrix Optimizer with Adaptive Tikhonov Regularization"
+  authors:
+    - family-names: "Nguyễn"
+      given-names: "Duy Vương"
+      affiliation: "Song Lo Secondary School"
+  year: 2026
+  month: 12
+  doi: 10.5281/zenodo.24807291
+  url: "https://zenodo.org/records/24807291"
+  notes: "Preprint archived on Zenodo; source manuscript in paper/main.tex"

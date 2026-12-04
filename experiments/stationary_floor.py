@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .matrix_regression import _ns_muon_np, _soft_musec_svd, _tikhonov_polar_np
+from experiments.matrix_regression import _ns_muon_np, _soft_musec_svd, _tikhonov_polar_np
 
 
 def measure_stationary_floor(

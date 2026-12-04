@@ -7,12 +7,13 @@ import torch
 import torch.nn.functional as F
 
 from wiener_muon import BaselineMuon, WienerMuon
-from .models import TinyTransformer
+from experiments.models import TinyTransformer
 
 DATA_URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
-def load_shakespeare(data_dir: Path = Path("data")):
+def load_shakespeare(data_dir: Path = DEFAULT_DATA_DIR):
     data_dir.mkdir(parents=True, exist_ok=True)
     path = data_dir / "tinyshakespeare.txt"
     if not path.exists():

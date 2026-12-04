@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 
 from wiener_muon import BaselineMuon, WienerMuon
-from .models import SwiGLUNet
+from experiments.models import SwiGLUNet
 
 
 def run_swiglu_noise_ablation(

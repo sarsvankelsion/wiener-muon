@@ -5,17 +5,43 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wiener-muon"
 version = "1.0.0"
-description = "Online Noise-Adaptive Tikhonov Polar Optimization without SVD"
+description = "Wiener-Muon: Online Noise-Adaptive Tikhonov Polar Optimization without SVD"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
   { name = "Nguyễn Duy Vương", email = "sarsvankelsion@gmail.com" }
 ]
 requires-python = ">=3.10"
+keywords = [
+  "muon",
+  "optimizer",
+  "pytorch",
+  "stochastic-optimization",
+  "tikhonov-regularization",
+  "newton-schulz",
+  "deep-learning",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
   "torch>=2.1",
   "numpy>=1.24",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sarsvankelsion/wiener-muon"
+Repository = "https://github.com/sarsvankelsion/wiener-muon"
+Paper = "https://doi.org/10.5281/zenodo.24807291"
+Zenodo = "https://zenodo.org/records/24807291"
+Issues = "https://github.com/sarsvankelsion/wiener-muon/issues"
 
 [project.optional-dependencies]
 dev = [
