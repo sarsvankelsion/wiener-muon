@@ -18,7 +18,7 @@ Official PyTorch implementation, theoretical proofs, and reproducible benchmarks
 
 ## Abstract
 
-Matrix-orthogonalized optimizers such as **Muon** accelerate deep neural network training by projecting the momentum matrix $M_t \in \mathbb{R}^{m \times n}$ ($m \le n$) onto its polar factor $\operatorname{msign}(M_t) = UV^\top$. However, pure spectral flattening amplifies stochastic noise in low signal-to-noise (SNR) singular modes and induces a stationary excess-risk floor that grows linearly with matrix dimension $m$. Static clipping methods such as **Soft-Musec** and **Soren** require manually tuned thresholds that vary by orders of magnitude across noise levels and layer widths.
+Matrix-orthogonalized optimizers such as **Muon** accelerate deep neural network training by projecting the momentum matrix $M_t \in \mathbb{R}^{m \times n}$ ($m \le n$) onto its polar factor $\mathrm{msign}(M_t) = UV^\top$. However, pure spectral flattening amplifies stochastic noise in low signal-to-noise (SNR) singular modes and induces a stationary excess-risk floor that grows linearly with matrix dimension $m$. Static clipping methods such as **Soft-Musec** and **Soren** require manually tuned thresholds that vary by orders of magnitude across noise levels and layer widths.
 
 **Wiener-Muon** replaces exact polar projection with the **Tikhonov-regularized polar map**:
 
